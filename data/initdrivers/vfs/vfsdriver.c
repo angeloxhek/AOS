@@ -1561,7 +1561,7 @@ void handle_vfs_request(message_t* in) {
         }
     }
 	
-	if (out.param1 != VFS_ERR_OK && out.param1 != VFS_ERR_NOCOMM) {
+	if (out.param1 != VFS_ERR_OK && (int)out.param1 != VFS_ERR_NOCOMM) {
         printf("VFS: CMD %d failed for PID %d (code=%d)\n", 
                (int)in->param1, (int)in->sender_pid, (int)out.param1);
     }

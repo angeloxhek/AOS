@@ -139,6 +139,8 @@ typedef struct malloc_header {
     int is_free;
     struct malloc_header* next;
 } __attribute__((aligned(16))) malloc_header_t;
+
+#define kunreach_safe() kernel_error(0x3, (uint64_t)__LINE__, 0, 0, 0)
 	
 
 // -------------------------

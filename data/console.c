@@ -100,7 +100,7 @@ void kprint_char(char c, uint32_t color) {
 }
 
 void _kprint(const char* str) {
-	if (!str) return;
+	if (unlikely(!str)) return;
 	serial_print(str);
     if (!(state.system_flags & CAN_PRINT)) return;
     for (int i = 0; str[i] != 0; i++) {
@@ -121,7 +121,7 @@ void kprint(const char* str) {
 }
 
 void _kprint_error(const char* str) {
-	if (!str) return;
+	if (unlikely(!str)) return;
 	serial_print(str);
     if (!(state.system_flags & CAN_PRINT)) return;
     for (int i = 0; str[i] != 0; i++) {
@@ -253,12 +253,12 @@ __attribute__((noreturn)) void kernel_error(uint64_t code, uint64_t arg1, uint64
     
 	_kprint_error("\n================================================================\n");
     hal_halt();
-    __builtin_unreachable();
+    unreach();
 }
 
 __attribute__((noreturn)) void __stack_chk_fail(void) {
     kernel_error(0x1, (uint64_t)__builtin_return_address(0), 0, 0, 0);
-    __builtin_unreachable();
+    unreach();
 }
 
 __attribute__((noreturn)) void breakpoint(){
@@ -457,7 +457,7 @@ void debug_backtrace() {
 
 __attribute__((noreturn)) void debug_stop_kernel() {
 	kernel_error(0x0, 0x0, 0x0, 0x0, 0x0);
-	__builtin_unreachable();
+	unreach();
 }
 
 void debug_dump_process_memory(process_t* proc, uint64_t start_vaddr, uint64_t size) {

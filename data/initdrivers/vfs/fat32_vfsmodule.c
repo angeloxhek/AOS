@@ -354,17 +354,24 @@ void fat32_collect_lfn_chars(fat32_lfn_entry_t* lfn, uint16_t* lfn_buffer) {
     for (int i = 0; i < 2; i++)  lfn_buffer[index++] = lfn->name3[i];
 }
 
-void fat32_format_sfn(char* dest, const char* sfn_name) {
+void fat32_format_sfn(char* dest, const char* sfn_name, uint8_t nt_res) {
     int p = 0;
+    int lower_base = (nt_res & 0x08);
+    int lower_ext  = (nt_res & 0x10);
+
     for (int i = 0; i < 8; i++) {
         if (sfn_name[i] == ' ') break;
-        dest[p++] = sfn_name[i];
+        char c = sfn_name[i];
+        if (lower_base && c >= 'A' && c <= 'Z') c += 32;
+        dest[p++] = c;
     }
     if (sfn_name[8] != ' ') {
         dest[p++] = '.';
         for (int i = 8; i < 11; i++) {
             if (sfn_name[i] == ' ') break;
-            dest[p++] = sfn_name[i];
+            char c = sfn_name[i];
+            if (lower_ext && c >= 'A' && c <= 'Z') c += 32;
+            dest[p++] = c;
         }
     }
     dest[p] = '\0';
@@ -620,7 +627,7 @@ int find_entry_in_cluster_chain(fat32_instance_t* inst, uint32_t start_cluster, 
             if (lfn_temp[0] != 0 && sfn_sum == lfn_checksum) {
                 fat32_utf16_to_utf8(lfn_temp, current_name, 256);
             } else {
-                fat32_format_sfn(current_name, dir[i].name);
+                fat32_format_sfn(current_name, dir[i].name, dir[i].nt_res);
             }
             
             char current_upper[256];
@@ -628,7 +635,7 @@ int find_entry_in_cluster_chain(fat32_instance_t* inst, uint32_t start_cluster, 
             to_upper(current_upper);
 
             char short_name[256];
-            fat32_format_sfn(short_name, dir[i].name);
+            fat32_format_sfn(short_name, dir[i].name, 0);
             to_upper(short_name);
 
             if (strcmp(current_upper, search_name) == 0 ||
@@ -958,7 +965,7 @@ int fat32_readdir(fs_instance_t fs, fs_file_handle_t dir_handle, uint64_t* offse
                 if (lfn_temp[0] != 0 && sfn_sum == lfn_checksum) {
                     fat32_utf16_to_utf8(lfn_temp, out->name, sizeof(out->name));
                 } else {
-                    fat32_format_sfn(out->name, entries[i].name);
+                    fat32_format_sfn(out->name, entries[i].name, entries[i].nt_res);
                 }
                 out->size = entries[i].file_size;
                 out->type = (entries[i].attr & FAT_ATTR_DIRECTORY) ? VFS_FILE_TYPE_DIR : VFS_FILE_TYPE_REGULAR;

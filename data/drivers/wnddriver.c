@@ -84,9 +84,12 @@ syswindow_t* find_window_by_id(int win_id) {
 syswindow_t* find_window_at(int x, int y) {
     syswindow_t* cur = top_window;
     while (cur) {
+        int tot_w, tot_h;
+        get_window_total_bounds(cur, &tot_w, &tot_h);
+
         if (!cur->is_minimized &&
-			x >= cur->x && x < cur->x + cur->w &&
-            y >= cur->y && y < cur->y + cur->h) {
+            x >= cur->x && x < cur->x + tot_w &&
+            y >= cur->y && y < cur->y + tot_h) {
             return cur;
         }
         cur = cur->prev;
@@ -282,11 +285,14 @@ void update_mouse_cursor(int old_x, int old_y, int new_x, int new_y, int w, int 
 }
 
 void update_dragged_window(int old_wx, int old_wy, syswindow_t* win, int mx, int my) {
-    int margin = 12;
+    int tot_w, tot_h;
+    get_window_total_bounds(win, &tot_w, &tot_h);
+
+    int margin = 20;
     int min_x = CLAMP(MIN(old_wx, win->x) - margin, 0, (int)vinfo.width);
     int min_y = CLAMP(MIN(old_wy, win->y) - margin, 0, (int)vinfo.height);
-    int max_x = CLAMP(MAX(old_wx, win->x) + win->w + margin, 0, (int)vinfo.width);
-    int max_y = CLAMP(MAX(old_wy, win->y) + win->h + margin, 0, (int)vinfo.height);
+    int max_x = CLAMP(MAX(old_wx, win->x) + tot_w + margin, 0, (int)vinfo.width);
+    int max_y = CLAMP(MAX(old_wy, win->y) + tot_h + margin, 0, (int)vinfo.height);
 
     int dw = max_x - min_x;
     int dh = max_y - min_y;
@@ -451,13 +457,20 @@ int driver_main(void* reserved1, void* reserved2) {
                     int win_id = (int)msg.param2;
                     syswindow_t* win = find_window_by_id(win_id);
                     if (win && win->owner_pid == msg.sender_pid) {
-                        int wx = win->x, wy = win->y, ww = win->w, wh = win->h;
+                        int tot_w, tot_h;
+                        get_window_total_bounds(win, &tot_w, &tot_h);
+                        int wx = win->x, wy = win->y;
+                        
                         destroy_window(win);
 
-                        draw_all_windows(wx - 10, wy - 10, ww + 20, wh + 20);
+                        int dmg_x = MAX(0, wx - 20);
+                        int dmg_y = MAX(0, wy - 20);
+                        int dmg_w = tot_w + 40;
+                        int dmg_h = tot_h + 40;
+
+                        draw_all_windows(dmg_x, dmg_y, dmg_w, dmg_h);
                         draw_mouse_cursor(mouse_x, mouse_y);
-                        video_rect_t dmg = { (uint32_t)MAX(0, wx - 10), (uint32_t)MAX(0, wy - 10), 
-                                             (uint32_t)(ww + 20), (uint32_t)(wh + 20) };
+                        video_rect_t dmg = { (uint32_t)dmg_x, (uint32_t)dmg_y, (uint32_t)dmg_w, (uint32_t)dmg_h };
                         video_flush_rects(&dmg, 1);
                     }
                     message_t resp;

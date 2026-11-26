@@ -229,26 +229,34 @@ int main(int argc, char** argv) {
 
     while (1) {
         message_t msg;
-        
-        ipc_recv(&msg);
+        int has_msg = 0;
 
-        do {
-            if (msg.type == MSG_TYPE_INPUT && msg.subtype == MSG_SUBTYPE_SEND) {
-                if (msg.param1 == INPUT_EVENT_MOUSE) {
-                    mouse_x = (int16_t)(msg.param2 & 0xFFFF);
-                    mouse_y = (int16_t)((msg.param2 >> 16) & 0xFFFF);
-                    
-                    int new_down = msg.param3 & 1;
-                    if (new_down && !mouse_down) mouse_clicked = 1;
-                    mouse_down = new_down;
+        if (!needs_redraw) {
+            ipc_recv(&msg);
+            has_msg = 1;
+        } else {
+            has_msg = (ipc_tryrecv(&msg) == SYS_RES_OK);
+        }
 
-                    needs_redraw = 1;
+        if (has_msg) {
+            do {
+                if (msg.type == MSG_TYPE_INPUT && msg.subtype == MSG_SUBTYPE_SEND) {
+                    if (msg.param1 == INPUT_EVENT_MOUSE) {
+                        mouse_x = (int16_t)(msg.param2 & 0xFFFF);
+                        mouse_y = (int16_t)((msg.param2 >> 16) & 0xFFFF);
+                        
+                        int new_down = msg.param3 & 1;
+                        if (new_down && !mouse_down) mouse_clicked = 1;
+                        mouse_down = new_down;
+
+                        needs_redraw = 1;
+                    }
                 }
-            }
-            else if (msg.type == MSG_TYPE_WND && msg.subtype == MSG_SUBTYPE_SEND) {
-                if (msg.param1 == WND_CMD_DESTROY) exit(0);
-            }
-        } while (ipc_tryrecv(&msg) == SYS_RES_OK);
+                else if (msg.type == MSG_TYPE_WND && msg.subtype == MSG_SUBTYPE_SEND) {
+                    if (msg.param1 == WND_CMD_DESTROY) exit(0);
+                }
+            } while (ipc_tryrecv(&msg) == SYS_RES_OK);
+        }
 
         agfx_ui_set_input(&ui, mouse_x, mouse_y, mouse_down, mouse_clicked);
 
@@ -262,6 +270,7 @@ int main(int argc, char** argv) {
 			int action_go_up = -1;
             int action_click_panel = -1;
             int action_click_idx = -1;
+			int old_scrolls[2] = { scrolls[0], scrolls[1] };
             
             agfx_fill_rect(&screen, 0, 0, win_w, win_h, ui.theme.bg);
 
@@ -275,6 +284,7 @@ int main(int argc, char** argv) {
                 agfx_draw_rect(&screen, px, py, panel_w, topbar_h, 1, ui.theme.border);
                 
                 agfx_ui_begin(&ui, px + 10, py + 6);
+				ui.current_item_id = (p == 0) ? 1000 : 2000;
                 if (agfx_ui_button(&ui, "<", 30, 24)) {
                     action_go_up = p;
                 }
@@ -289,7 +299,10 @@ int main(int argc, char** argv) {
                 agfx_ui_begin_panel(&ui, px, py + topbar_h + 5, panel_w, panel_h, &scrolls[p]);
                 
                 for (int i = 0; i < file_counts[p]; i++) {
-                    if (strcmp(files[p][i].name, ".") == 0) continue;
+                    if (strcmp(files[p][i].name, ".") == 0 || strcmp(files[p][i].name, "..") == 0) {
+                        ui.current_item_id++;
+                        continue;
+                    }
 
                     if (ui.cursor_y + 24 < ui.panel_y || ui.cursor_y > ui.panel_y + ui.panel_h) {
                         agfx_ui_advance(&ui, panel_w - 20, 24);
@@ -382,6 +395,7 @@ int main(int argc, char** argv) {
             agfx_draw_line(&screen, 0, bottom_y, win_w, bottom_y, 1, ui.theme.border);
 
             agfx_ui_begin(&ui, 10, bottom_y + 6);
+			ui.current_item_id = 3000;
             
             int btn_w = (win_w - 80) / 6;
             
@@ -398,28 +412,30 @@ int main(int argc, char** argv) {
             if (agfx_ui_button(&ui, "F8 Delete", btn_w, 28)) {
                 if (file_counts[active_panel] > 0) {
                     int idx = selected_idx[active_panel];
-                    vfs_dirent_t* target_file = &files[active_panel][idx];
-                    
-                    char target_path[PATH_MAX];
-                    snprintf(target_path, PATH_MAX, "%s%s", paths[active_panel], target_file->name);
-                    
-                    if (is_dir[active_panel][idx]) {
-                        printf("AOS Commander: Cannot delete directory %s\n", target_path);
-                    } 
-                    else if (is_virtual[active_panel][idx] || target_file->type == VFS_FILE_TYPE_DEVICE) {
-                        printf("AOS Commander: Cannot delete virtual file %s\n", target_path);
-                    }
-                    else {
-                        printf("AOS Commander: Deleting %s...\n", target_path);
-                        
-                        if (vfs_unlink(target_path) == 0) {
-                            printf("AOS Commander: Deleted successfully.\n");
-                            refresh_panel(active_panel);
-                            needs_redraw = 1;
-                        } else {
-                            printf("AOS Commander: Failed to delete %s\n", target_path);
-                        }
-                    }
+					if (idx >= 0) {
+						vfs_dirent_t* target_file = &files[active_panel][idx];
+						
+						char target_path[PATH_MAX];
+						snprintf(target_path, PATH_MAX, "%s%s", paths[active_panel], target_file->name);
+						
+						if (is_dir[active_panel][idx]) {
+							printf("AOS Commander: Cannot delete directory %s\n", target_path);
+						} 
+						else if (is_virtual[active_panel][idx] || target_file->type == VFS_FILE_TYPE_DEVICE) {
+							printf("AOS Commander: Cannot delete virtual file %s\n", target_path);
+						}
+						else {
+							printf("AOS Commander: Deleting %s...\n", target_path);
+							
+							if (vfs_unlink(target_path) == 0) {
+								printf("AOS Commander: Deleted successfully.\n");
+								refresh_panel(active_panel);
+								needs_redraw = 1;
+							} else {
+								printf("AOS Commander: Failed to delete %s\n", target_path);
+							}
+						}
+					}
                 }
             }
 
@@ -435,7 +451,7 @@ int main(int argc, char** argv) {
                 active_panel = p;
 
                 if (selected_idx[p] == idx) {
-					selected_idx[p] = -1;
+                    selected_idx[p] = -1;
                     handle_file_click(p, &files[p][idx]);
                 } else {
                     selected_idx[p] = idx;
@@ -445,16 +461,22 @@ int main(int argc, char** argv) {
                 ui.force_redraw = 1;
             }
 
-            if (ui.force_redraw || 
-                ui.hot_item != ui.last_hot_item || 
-                ui.active_item != ui.last_active_item) 
-            {
-                window_flush(win);
-                ui.force_redraw = 0;
+            if (needs_redraw || scrolls[0] != old_scrolls[0] || scrolls[1] != old_scrolls[1]) {
+                needs_redraw = 1;
+                ui.force_redraw = 1;
+            } 
+            else {
+                if (ui.force_redraw || 
+                    ui.hot_item != ui.last_hot_item || 
+                    ui.active_item != ui.last_active_item) 
+                {
+                    window_flush(win);
+                    ui.force_redraw = 0;
+                }
+                
+                ui.last_hot_item = ui.hot_item;
+                ui.last_active_item = ui.active_item;
             }
-            
-            ui.last_hot_item = ui.hot_item;
-            ui.last_active_item = ui.active_item;
         }
     }
 

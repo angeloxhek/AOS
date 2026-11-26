@@ -16,7 +16,7 @@ const char* const kernel_messages[] = {
 	"NO_ERROR_DEBUG",
 	"STACK_SMASHING_DETECTED",
 	"STARTUP_ERROR",
-	"RESERVED2",
+	"CONTROL_ERROR",
 	"INITRD_ERROR",
 	"MEMORY_ERROR",
 	"DRIVER_ERROR",
@@ -226,7 +226,7 @@ int expand_heap(uint64_t size) {
 	uint64_t start_limit = heap_current_limit;
     for (uint64_t i = 0; i < needed_pages; i++) {
         uint64_t phys = pmm_alloc_block();
-        if (!phys) {
+        if (unlikely(!phys)) {
             heap_current_limit = start_limit;
             return 0;
         }
@@ -237,16 +237,16 @@ int expand_heap(uint64_t size) {
 }
 
 void* kernel_malloc(uint64_t size) {
-    if (size == 0) return 0;
-	if (malloc_initialized != 0 && malloc_initialized != 1) {
+    if (unlikely(size == 0)) return 0;
+	if (unlikely(malloc_initialized != 0 && malloc_initialized != 1)) {
 		kernel_error(0x5, malloc_initialized, 0, 0, 0);
-		__builtin_unreachable();
+		unreach();
 	}
     size = (size + 15) & ~15;
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&heap_lock);
-    if (!malloc_initialized) {
-        if (!expand_heap(size)) {
+    if (unlikely(!malloc_initialized)) {
+        if (unlikely(!expand_heap(size))) {
             spinlock_release(&heap_lock);
             hal_irq_restore(irq);
             return 0;
@@ -301,7 +301,7 @@ restart_search:
 }
 
 void kernel_free(void* ptr) {
-    if (!ptr) return;
+    if (unlikely(!ptr)) return;
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&heap_lock);
     
@@ -485,7 +485,7 @@ uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size) {
 // -------------------------
 
 void spinlock_acquire(spinlock_t* lock) {
-    while (__sync_lock_test_and_set(lock, 1)) {
+    while (unlikely(__sync_lock_test_and_set(lock, 1))) {
         hal_cpu_relax();
     }
 }
@@ -511,9 +511,10 @@ void reset_state() {
 
 void kernel_main(boot_info_t* boot_info) {
     reset_state();
-    if (!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT)) {
+    if (unlikely(!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT))) {
         hal_debug_print_early("VIDEO IS NOT SUPPORTED!");
         hal_halt();
+		unreach();
     }
     font = &fontvgasys;
     video = &boot_info->video;
@@ -523,7 +524,10 @@ void kernel_main(boot_info_t* boot_info) {
 
     char buff[32];
     kernel_memset(buff, 0, 32);
-    if (boot_info->magic != BOOT_MAGIC) kernel_error(0x8, 0, boot_info->magic, BOOT_MAGIC, 0);
+    if (unlikely(boot_info->magic != BOOT_MAGIC)) {
+		kernel_error(0x8, 0, boot_info->magic, BOOT_MAGIC, 0);
+		unreach();
+	}
     _kprint("Loader type: 0x");
     uint64_to_hex(boot_info->type, buff);
     _kprint(buff);
@@ -532,8 +536,8 @@ void kernel_main(boot_info_t* boot_info) {
     uint64_to_dec(boot_info->version, buff);
     _kprint(buff);
     _kprint("\n");
-	if (boot_info->version != BOOT_VERSION) kernel_error(0x8, 2, boot_info->version, BOOT_VERSION, 0);
-    if (boot_info->type == BOOT_TYPE_UNKNOWN) kernel_error(0x8, 2, boot_info->type, 0, 0);
+	if (unlikely(boot_info->version != BOOT_VERSION)) kernel_error(0x8, 2, boot_info->version, BOOT_VERSION, 0);
+    if (unlikely(boot_info->type == BOOT_TYPE_UNKNOWN)) kernel_error(0x8, 2, boot_info->type, 0, 0);
 
     hal_cpu_init();
     hal_syscall_init();
@@ -560,7 +564,7 @@ void kernel_main(boot_info_t* boot_info) {
 	serial_init();
     thread_t* t = create_kernel_thread(idle_thread, THREAD_READY);
 	
-	if (!t) kernel_error(0x2, 0x1, (uint64_t)t, (uint64_t)idle_thread, (max_blocks - used_blocks) * 4096);
+	if (unlikely(!t)) kernel_error(0x2, 0x1, (uint64_t)t, (uint64_t)idle_thread, (max_blocks - used_blocks) * 4096);
 	idle_thread_ptr = t;
 
 	if (ready_queue == t) {
@@ -585,15 +589,16 @@ void kernel_main(boot_info_t* boot_info) {
      // --- AUTH Driver ---
     kprint("Auth driver..\n");
     file_buf = load_file_initrd(initrd_vaddr, "AUTHDRIVER.ELF", &file_size); 
-    if (!file_buf) {
+    if (unlikely(!file_buf)) {
         kernel_error(0x4, DT_AUTH, 0, 0, 0);
+		unreach();
     }
     
     kernel_memset(driver, 0, sizeof(elf_load_result_t));
     load_elf_raw("AUTHDRIVER.ELF", file_buf, file_size, driver); 
     kernel_free(file_buf);
     
-    if (driver->result != ELF_RESULT_OK) kernel_error(0x6, driver->result, driver->entry_point, 0, 0);
+    if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
     start_elf_process(driver, 0, 0);
 
     // --- VFS Driver ---
@@ -601,13 +606,14 @@ void kernel_main(boot_info_t* boot_info) {
     file_buf = load_file_initrd(initrd_vaddr, "VFSDRIVER.ELF", &file_size);
     if (!file_buf) {
         kernel_error(0x4, DT_VFS, 0, 0, 0);
+		unreach();
     }
     
     kernel_memset(driver, 0, sizeof(elf_load_result_t));
     load_elf_raw("VFSDRIVER.ELF", file_buf, file_size, driver);
     kernel_free(file_buf);
     
-    if (driver->result != ELF_RESULT_OK) kernel_error(0x6, driver->result, driver->entry_point, 0, 0);
+    if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
     start_elf_process(driver, 0, 0);
 
     // --- INIT Driver ---
@@ -615,20 +621,24 @@ void kernel_main(boot_info_t* boot_info) {
     file_buf = load_file_initrd(initrd_vaddr, "INITDRIVER.ELF", &file_size);
     if (!file_buf) {
         kernel_error(0x4, DT_INIT, 0, 0, 0);
+		unreach();
     }
     
     kernel_memset(driver, 0, sizeof(elf_load_result_t));
     load_elf_raw("INITDRIVER.ELF", file_buf, file_size, driver);
     kernel_free(file_buf);
     
-    if (driver->result != ELF_RESULT_OK) kernel_error(0x6, driver->result, driver->entry_point, 0, 0);
+    if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
     start_elf_process(driver, 0, 0);
 	
     kprint("Stage 2 completed!\n");
     
     kill_thread(current_thread, 0);
     schedule();
-	__builtin_unreachable();
+	kunreach_safe();
+load_elf_error:
+	kernel_error(0x6, driver->result, driver->entry_point, 0, 0);
+	unreach();
 }
 
 __attribute__((noreturn)) void idle_thread() {
@@ -652,5 +662,5 @@ __attribute__((noreturn)) void idle_thread() {
         }
         hal_idle_cpu();
     }
-	__builtin_unreachable();
+	unreach();
 }
