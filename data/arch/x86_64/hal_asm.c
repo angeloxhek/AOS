@@ -94,6 +94,7 @@ __attribute__((noreturn)) void hal_halt(void) {
     while (1) {
         asm volatile("cli; hlt");
     }
+	unreach();
 }
 
 void hal_idle_cpu(void) {

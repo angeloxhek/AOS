@@ -58,10 +58,10 @@ void hal_interrupts_init(void) {
     __asm__ __volatile__("lidt (%0)" : : "r" (&idtp));
     pic_remap();
 	
-	// Master: 1111 1000 (разрешаем биты 0, 1, 2)
+	// Master: 1111 1000
 	hal_outb(0x21, 0xF8); 
 
-	// Slave: 1110 1111 (разрешаем бит 4)
+	// Slave: 1110 1111
 	hal_outb(0xA1, 0xEF); 
 }
 
@@ -78,8 +78,8 @@ void isr_handler(registers_t *r) {
     last_exception_regs = r;
     if (r->int_no < 32) {
         if (state.system_flags & KERNEL_PANIC) {
-            __asm__ volatile("cli; hlt");
-            __builtin_unreachable();
+            hal_halt();
+            unreach();
         }
         state.system_flags |= KERNEL_PANIC;
         
@@ -94,7 +94,7 @@ void isr_handler(registers_t *r) {
                 kernel_error(0x7, r->int_no, r->err_code, r->rip, r->cs);
             }
             kernel_error(0x7, r->int_no, r->rip, r->err_code, 0);
-			__builtin_unreachable();
+			unreach();
         }
         
         kernel_handle_user_exception(r->int_no, r->rip);
