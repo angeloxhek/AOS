@@ -205,14 +205,28 @@ void generic_syscall_handler(syscall_args_t* args) {
             info.pid = target_proc->id;
             kernel_memcpy(info.name, target_proc->name, 32);
             info.heap_limit = target_proc->heap_limit;
-			info.user.raw = target_proc->user.raw;
-			info.main_thread = target_proc->main_thread->tid;
+            info.user.raw = target_proc->user.raw;
+
+            if (unlikely(!target_proc->main_thread)) {
+                if (1 /* state.system_flags & KERNEL_GUARD */) {
+                    kunreach_safe();
+                }
+                info.main_thread = 0;
+            } else {
+                info.main_thread = target_proc->main_thread->tid;
+            }
 
             info.threads_count = 0;
             t = ready_queue;
-            if (t) {
+            if (unlikely(!t)) {
+                if (1 /* state.system_flags & KERNEL_GUARD */) {
+                    kunreach_safe();
+                }
+            } else {
                 do {
-                    if (t->owner->id == target_pid) info.threads_count++;
+                    if (t->owner && t->owner->id == target_pid) {
+                        info.threads_count++;
+                    }
                     t = t->next;
                 } while (t != ready_queue);
             }

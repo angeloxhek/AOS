@@ -21,7 +21,6 @@ static int check_if_system(const part_boot_desc_t* boot_desc, uint32_t sign, uin
 		printf("boot desc is invalid\n");
 		return 0;
 	}
-	printf("VFS: 1. sign: %x, lba: %d; 2. sign: %x, lba: %d\n", boot_desc->specific.mbr.drive_sign, boot_desc->specific.mbr.part_lba, sign, start_lba);
 	return (sign == boot_desc->specific.mbr.drive_sign && start_lba == boot_desc->specific.mbr.part_lba);
 }
 

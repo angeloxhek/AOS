@@ -566,6 +566,7 @@ void kernel_main(boot_info_t* boot_info) {
 	
 	if (unlikely(!t)) kernel_error(0x2, 0x1, (uint64_t)t, (uint64_t)idle_thread, (max_blocks - used_blocks) * 4096);
 	idle_thread_ptr = t;
+	kernel_process.main_thread = t;
 
 	if (ready_queue == t) {
 		ready_queue = t->next;
@@ -633,6 +634,7 @@ void kernel_main(boot_info_t* boot_info) {
 	
     kprint("Stage 2 completed!\n");
     
+	hal_disable_interrupts();
     kill_thread(current_thread, 0);
     schedule();
 	kunreach_safe();

@@ -126,6 +126,7 @@ thread_t* create_kernel_thread(void (*entry)(void), thread_state_t state) {
 }
 
 void schedule() {
+	uint64_t irq = hal_irq_save();
     if (ready_queue) {
         thread_t* t = ready_queue;
         do {
@@ -172,6 +173,7 @@ void schedule() {
     }
 
     if (next == prev) {
+	hal_irq_restore(irq);
         return;
     }
     
@@ -183,6 +185,7 @@ void schedule() {
     next->state = THREAD_RUNNING;
     
     hal_switch_task(prev, next);
+	hal_irq_restore(irq);
 }
 
 void yield(void) {
