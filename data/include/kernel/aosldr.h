@@ -1,6 +1,9 @@
 #ifndef AOSKERNEL
 #define AOSKERNEL 0x01
 
+#define STR_HELPER(x) #x
+#define STR(x) STR_HELPER(x)
+
 #include <stdint.h>
 #include <stddef.h>
 
@@ -8,7 +11,6 @@
 #include <kernel/elf-min.h>
 #include <kernel/hal.h>
 #include <arch/hal_arch.h>
-
 
 #include <aos/types.h>
 #include <aos/syscalls.h>
@@ -139,8 +141,6 @@ typedef struct malloc_header {
     int is_free;
     struct malloc_header* next;
 } __attribute__((aligned(16))) malloc_header_t;
-
-#define kunreach_safe() kernel_error(0x3, (uint64_t)__LINE__, 0, 0, 0)
 	
 
 // -------------------------
@@ -300,7 +300,7 @@ void get_time_info(time_info_t* out);
 
 void kernel_on_timer_tick(void);
 void kernel_on_input_irq(int irq_number);
-void kernel_handle_user_exception(uint64_t int_no, uint64_t instruction_pointer);
+__attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uint64_t instruction_pointer, uint64_t err_code, uint64_t fault_addr);
 
 
 // -------------------------
@@ -342,16 +342,24 @@ void serial_print(const char* str);
 //          Debug
 // -------------------------
 
-__attribute__((noreturn)) void kernel_error(uint64_t code, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
-__attribute__((noreturn)) void __stack_chk_fail(void);
-__attribute__((noreturn)) void breakpoint();
-void pausepoint();
+__attribute__((noreturn)) void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
+#define kernel_error(code, a1, a2, a3, a4) kernel_error_ex(code, 0, a1, a2, a3, a4)
+#define kunreach_safe(msg, expr) \
+    do { \
+        uint64_t _kguard_val = (uint64_t)(expr); \
+        if (unlikely(_kguard_val)) { \
+            kernel_error_ex(0x3, msg "; " #expr "; " __FILE__ ":" STR(__LINE__), _kguard_val, 0, 0, 0); \
+        } \
+    } while (0)
+__attribute__((noreturn, used)) void __stack_chk_fail(void);
+__attribute__((noreturn, used)) void breakpoint();
+__attribute__((used)) void pausepoint();
 #ifdef DEBUG_MODE
-void debug_print_thread(thread_t* th);
-void debug_backtrace();
-void debug_print_stack_trace(uint64_t max_frames);
-__attribute__((noreturn)) void debug_stop_kernel();
-void debug_dump_process_memory(process_t* proc, uint64_t start_vaddr, uint64_t size);
+__attribute__((used)) void debug_print_thread(thread_t* th);
+__attribute__((used)) void debug_backtrace();
+__attribute__((used)) void debug_print_stack_trace(uint64_t max_frames);
+__attribute__((noreturn, used)) void debug_stop_kernel();
+__attribute__((used)) void debug_dump_process_memory(process_t* proc, uint64_t start_vaddr, uint64_t size);
 #endif
 
 

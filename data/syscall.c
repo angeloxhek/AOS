@@ -208,9 +208,7 @@ void generic_syscall_handler(syscall_args_t* args) {
             info.user.raw = target_proc->user.raw;
 
             if (unlikely(!target_proc->main_thread)) {
-                if (1 /* state.system_flags & KERNEL_GUARD */) {
-                    kunreach_safe();
-                }
+                kunreach_safe("Main thread is null", 1 /* state.system_flags & KERNEL_GUARD */);
                 info.main_thread = 0;
             } else {
                 info.main_thread = target_proc->main_thread->tid;
@@ -219,9 +217,7 @@ void generic_syscall_handler(syscall_args_t* args) {
             info.threads_count = 0;
             t = ready_queue;
             if (unlikely(!t)) {
-                if (1 /* state.system_flags & KERNEL_GUARD */) {
-                    kunreach_safe();
-                }
+                kunreach_safe("Thread queue is empty", 1 /* state.system_flags & KERNEL_GUARD */);
             } else {
                 do {
                     if (t->owner && t->owner->id == target_pid) {

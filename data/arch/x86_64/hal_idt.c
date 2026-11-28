@@ -13,8 +13,8 @@ struct idt_ptr   idtp;
 
 extern void kernel_on_timer_tick(void);
 extern void kernel_on_input_irq(int irq_number);
-extern void kernel_handle_user_exception(uint64_t int_no, uint64_t rip);
-extern void kernel_error(uint64_t code, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
+extern void kernel_handle_user_exception(uint64_t int_no, uint64_t instruction_pointer, uint64_t err_code, uint64_t fault_addr);
+extern void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
 
 extern st_flags_t state;
 
@@ -81,24 +81,28 @@ void isr_handler(registers_t *r) {
             hal_halt();
             unreach();
         }
-        state.system_flags |= KERNEL_PANIC;
         
         if ((r->cs & 3) != 3) { // Kernel space crash
+			state.system_flags |= KERNEL_PANIC;
             if (r->int_no == 14) {
-                uint64_t fault_addr;
-                __asm__ volatile("mov %%cr2, %0" : "=r" (fault_addr));
-                kernel_error(0x7, r->int_no, fault_addr, r->err_code, r->rip);
-            } else if (r->int_no == 6) {
-                kernel_error(0x7, r->int_no, r->rip, r->rsp, r->err_code);
-            } else if (r->int_no == 13) {
-                kernel_error(0x7, r->int_no, r->err_code, r->rip, r->cs);
-            }
-            kernel_error(0x7, r->int_no, r->rip, r->err_code, 0);
+				uint64_t fault_addr;
+				__asm__ volatile("mov %%cr2, %0" : "=r" (fault_addr));
+				kernel_error_ex(0x7, "Page Fault (#PF) [int, CR2, err, RIP]", r->int_no, fault_addr, r->err_code, r->rip);
+			} else if (r->int_no == 6) {
+				kernel_error_ex(0x7, "Invalid Opcode (#UD) [int, RIP, RSP, err]", r->int_no, r->rip, r->rsp, r->err_code);
+			} else if (r->int_no == 13) {
+				kernel_error_ex(0x7, "General Protection (#GP) [int, err, RIP, CS]", r->int_no, r->err_code, r->rip, r->cs);
+			}
+			kernel_error_ex(0x7, "CPU Exception [int, RIP, err]", r->int_no, r->rip, r->err_code, 0);
 			unreach();
         }
         
-        kernel_handle_user_exception(r->int_no, r->rip);
-        return;
+        uint64_t fault_addr = 0;
+		if (r->int_no == 14) {
+			__asm__ volatile("mov %%cr2, %0" : "=r" (fault_addr));
+		}
+		kernel_handle_user_exception(r->int_no, r->rip, r->err_code, fault_addr);
+		kunreach_safe("User exception handler returned", 1);
         
     } else if (r->int_no >= 32 && r->int_no <= 47) {
         

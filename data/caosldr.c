@@ -16,7 +16,7 @@ const char* const kernel_messages[] = {
 	"NO_ERROR_DEBUG",
 	"STACK_SMASHING_DETECTED",
 	"STARTUP_ERROR",
-	"CONTROL_ERROR",
+	"KGUARD_DETECT",
 	"INITRD_ERROR",
 	"MEMORY_ERROR",
 	"DRIVER_ERROR",
@@ -196,23 +196,35 @@ void kernel_on_input_irq(int irq_number) {
     }
 }
 
-void kernel_handle_user_exception(uint64_t int_no, uint64_t instruction_pointer) {
+__attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uint64_t instruction_pointer, uint64_t err_code, uint64_t fault_addr) {
+    kunreach_safe("User exception without thread/owner", !current_thread || !current_thread->owner);
+
+    char buf[32];
     kprint_error("Killing process: ");
     kprint_error(current_thread->owner->name);
     kprint_error(" (PID: ");
-    char pid_buf[32];
-    uint64_to_dec(current_thread->owner->id, pid_buf);
-    kprint_error(pid_buf);
-    kprint_error(") due to exception ");
-    uint64_to_dec(int_no, pid_buf);
-    kprint_error(pid_buf);
-    kprint_error(" at IP=0x");
-    uint64_to_hex(instruction_pointer, pid_buf);
-    kprint_error(pid_buf);
+    uint64_to_dec(current_thread->owner->id, buf);
+    kprint_error(buf);
+    kprint_error(") exc=");
+    uint64_to_dec(int_no, buf);
+    kprint_error(buf);
+    kprint_error(" err=0x");
+    uint64_to_hex(err_code, buf);
+    kprint_error(buf);
+    kprint_error(" IP=0x");
+    uint64_to_hex(instruction_pointer, buf);
+    kprint_error(buf);
+    if (int_no == 14) {
+        kprint_error(" CR2=0x");
+        uint64_to_hex(fault_addr, buf);
+        kprint_error(buf);
+    }
     kprint_error("\n");
-    
+
     kill_thread(current_thread, -((int)int_no));
     schedule();
+    kunreach_safe("Dead user thread resumed after exception", 1);
+	unreach();
 }
 
 
@@ -637,7 +649,7 @@ void kernel_main(boot_info_t* boot_info) {
 	hal_disable_interrupts();
     kill_thread(current_thread, 0);
     schedule();
-	kunreach_safe();
+	kunreach_safe("Bootstrap thread was killed but control was returned", 1);
 load_elf_error:
 	kernel_error(0x6, driver->result, driver->entry_point, 0, 0);
 	unreach();

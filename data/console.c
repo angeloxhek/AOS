@@ -209,7 +209,7 @@ uint64_t octal_to_int(const char* str) {
 //          Debug
 // -------------------------
 
-__attribute__((noreturn)) void kernel_error(uint64_t code, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4) {
+__attribute__((noreturn)) void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4) {
     hal_disable_interrupts();
 	
 	state.system_flags |= CAN_PRINT;
@@ -239,6 +239,11 @@ __attribute__((noreturn)) void kernel_error(uint64_t code, uint64_t arg1, uint64
     uint64_to_hex(arg4, buff);
     _kprint_error(buff);
 	_kprint_error("\n");
+	if (msg) {
+		_kprint_error("MSG: \"");
+		_kprint_error(msg);
+		_kprint_error("\"\n");
+	}
 #ifdef DEBUG_MODE
 	debug_backtrace();
 #else
@@ -256,17 +261,17 @@ __attribute__((noreturn)) void kernel_error(uint64_t code, uint64_t arg1, uint64
     unreach();
 }
 
-__attribute__((noreturn)) void __stack_chk_fail(void) {
+__attribute__((noreturn, used)) void __stack_chk_fail(void) {
     kernel_error(0x1, (uint64_t)__builtin_return_address(0), 0, 0, 0);
     unreach();
 }
 
-__attribute__((noreturn)) void breakpoint(){
+__attribute__((noreturn, used)) void breakpoint(){
     kprint("Breakpoint :-)");
     hal_halt();
 }
 
-void pausepoint(){
+__attribute__((used)) void pausepoint(){
     kprint("Pausepoint. Press any key to continue :3\n");
     hal_debug_pause();
 }
@@ -283,7 +288,7 @@ typedef struct {
 __attribute__((weak)) const ksymbol_t kernel_symbols[] = { {0, "", "", 0} };
 __attribute__((weak)) const uint32_t kernel_symbols_count = 0;
 
-static const ksymbol_t* ksymbol_lookup(uint64_t rip, uint64_t* offset_out) {
+__attribute__((used)) static const ksymbol_t* ksymbol_lookup(uint64_t rip, uint64_t* offset_out) {
     if (kernel_symbols_count == 0 || rip < kernel_symbols[0].addr) return 0;
 
     int low = 0;
@@ -307,7 +312,7 @@ static const ksymbol_t* ksymbol_lookup(uint64_t rip, uint64_t* offset_out) {
     return 0;
 }
 
-void debug_print_thread(thread_t* th) {
+__attribute__((used)) void debug_print_thread(thread_t* th) {
     if (!th) return;
     char buf[32];
     _kprint_error("TID: ");
@@ -390,7 +395,7 @@ void debug_print_thread(thread_t* th) {
     }
 }
 
-void debug_print_stack_trace(uint64_t max_frames) {
+__attribute__((used)) void debug_print_stack_trace(uint64_t max_frames) {
     _kprint_error("\n---[ Call trace ]-----------------------------------------------\n");
 
     hal_stack_frame_t frame;
@@ -437,7 +442,7 @@ void debug_print_stack_trace(uint64_t max_frames) {
     _kprint_error("\n");
 }
 
-void debug_backtrace() {
+__attribute__((used)) void debug_backtrace() {
 	_kprint_error("\n---[ Active Threads ]-------------------------------------------\n");
 	debug_print_stack_trace(16);
 	_kprint_error(" !!! \n");
@@ -455,12 +460,12 @@ void debug_backtrace() {
     }
 }
 
-__attribute__((noreturn)) void debug_stop_kernel() {
+__attribute__((noreturn, used)) void debug_stop_kernel() {
 	kernel_error(0x0, 0x0, 0x0, 0x0, 0x0);
 	unreach();
 }
 
-void debug_dump_process_memory(process_t* proc, uint64_t start_vaddr, uint64_t size) {
+__attribute__((used)) void debug_dump_process_memory(process_t* proc, uint64_t start_vaddr, uint64_t size) {
     if (!proc || !proc->page_directory || size == 0) return;
 
     char buf[64];

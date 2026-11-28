@@ -5,7 +5,7 @@ extern void pmm_free_block(uint64_t p_addr);
 extern void* temp_map(uint64_t phys);
 extern void temp_unmap(void* virt);
 extern void kernel_memcpy(void* dest, const void* src, uint64_t n);
-extern void kernel_error(uint64_t code, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
+extern void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
 extern thread_t* current_thread;
 
 #define GET_PHYS_ADDR(entry) ((entry) & 0x000FFFFFFFFFF000)
@@ -26,7 +26,9 @@ static void copy_table_recursive(uint64_t* src_table, uint64_t* dst_table, int l
 
         if (level > 0) {
             uint64_t phys_next = pmm_alloc_block();
-            if (!phys_next) kernel_error(0x5, 0, 0, 0, 0);
+            if (unlikely(!phys_next)) {
+				kernel_error_ex(0x5, "PMM OOM copying page table", level, i, 0, 0);
+			}
             dst_table[i] = phys_next | flags;
 
             uint64_t* src_next = (uint64_t*)temp_map(GET_PHYS_ADDR(src_table[i]));
@@ -43,6 +45,9 @@ static void copy_table_recursive(uint64_t* src_table, uint64_t* dst_table, int l
                 dst_table[i] = src_data_phys | flags;
             } else {
                 uint64_t dst_data_phys = pmm_alloc_block();
+				if (unlikely(!dst_data_phys)) {
+					kernel_error_ex(0x5, "PMM OOM copying data page", src_data_phys, 0, 0, 0);
+				}
                 dst_table[i] = dst_data_phys | flags;
                 copy_data_page(src_data_phys, dst_data_phys);
             }
@@ -58,6 +63,9 @@ void hal_copy_address_space(uint64_t* src_pml4_phys, uint64_t* dst_pml4_phys) {
         if (!(src_pml4_virt[i] & 0x1)) continue;
 
         uint64_t pdpt_phys = pmm_alloc_block();
+		if (unlikely(!pdpt_phys)) {
+			kernel_error_ex(0x5, "PMM OOM copying PDPT", i, 0, 0, 0);
+		}
         uint64_t flags = src_pml4_virt[i] & 0xFFF;
         dst_pml4_virt[i] = pdpt_phys | flags;
 
@@ -133,13 +141,27 @@ void hal_destroy_address_space(process_t* proc) {
 }
 
 uint64_t hal_get_total_ram(boot_info_t* boot_info) {
-    uint32_t entry_count = boot_info->mmap.map_size / boot_info->mmap.desc_size;
-    e820_entry_t* e820_entries = (e820_entry_t*)boot_info->mmap.map_addr;
+    if (unlikely(boot_info->mmap.desc_size == 0)) {
+        kernel_error_ex(0x8, "Invalid mmap desc_size == 0", 0, 0, 0, 0);
+    }
+
+    uint8_t* mmap_buffer = (uint8_t*)boot_info->mmap.map_addr;
+    uint64_t mmap_end = (uint64_t)mmap_buffer + boot_info->mmap.map_size;
     uint64_t total_ram = 0;
-    for (uint32_t i = 0; i < entry_count; i++) {
-        if (e820_entries[i].type == E820_RAM) {
-            total_ram += e820_entries[i].length;
+
+    while ((uint64_t)mmap_buffer < mmap_end) {
+        if (boot_info->type == BOOT_TYPE_MBR) {
+            e820_entry_t* entry = (e820_entry_t*)mmap_buffer;
+            if (entry->type == E820_RAM) {
+                total_ram += entry->length;
+            }
+        } else if (boot_info->type == BOOT_TYPE_UEFI) {
+            uefi_entry_t* entry = (uefi_entry_t*)mmap_buffer;
+            if (entry->type == UEFI_CONVENTIONAL) {
+                total_ram += entry->page_count * 4096;
+            }
         }
+        mmap_buffer += boot_info->mmap.desc_size;
     }
     return total_ram;
 }

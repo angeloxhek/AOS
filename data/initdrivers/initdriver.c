@@ -304,9 +304,9 @@ int driver_main(void* reserved1, void* reserved2) {
         printf("INITDRIVER: Failed to load drivers.conf!\n");
     }
 
-    char* apps_data = read_entire_file("/boot/configs/apps.conf");
+    char* apps_data = read_entire_file("/boot/configs/login-startup.conf");
     if (apps_data) {
-        printf("INITDRIVER: apps.conf loaded\n");
+        printf("INITDRIVER: login-startup.conf loaded\n");
         parse_apps_conf(apps_data);
         free(apps_data);
     } else {
