@@ -222,15 +222,15 @@ void handle_video_request(message_t* in) {
 
 int driver_main(void* reserved1, void* reserved2) {
     UNUSED(reserved1); UNUSED(reserved2);
-    printf("VideoDriver: Initializing...\n");
 
-    if (sysget_spec_info(SPEC_INFO_VIDEO, &vinfo, sizeof(sys_video_t)) != SYS_RES_OK) {
-        printf("VideoDriver: Failed to get video info!\n");
-        return -1;
+    system_info_t info;
+    if (get_sysinfo(&info) == SYS_RES_OK) {
+        sysedit_sys_flags(info.flags & ~CAN_PRINT);
     }
 
-    printf("VideoDriver: Screen %dx%d, BPP: %d, Phys: 0x%X\n", 
-           vinfo.width, vinfo.height, vinfo.bpp, (uint64_t)vinfo.framebuffer_addr);
+    if (sysget_spec_info(SPEC_INFO_VIDEO, &vinfo, sizeof(sys_video_t)) != SYS_RES_OK) {
+        return -1;
+    }
 
     uint64_t size_bytes = vinfo.height * vinfo.pitch;
 
@@ -238,52 +238,43 @@ int driver_main(void* reserved1, void* reserved2) {
     uint16_t bga_id = hal_inw(VBE_DISPI_IOPORT_DATA);
     
     if (bga_id >= 0xB0C0 && bga_id <= 0xB0C5) {
-        printf("VideoDriver: BGA hardware detected! Page Flipping ENABLED.\n");
         is_bga_available = 1;
 
-        hal_outw(VBE_DISPI_IOPORT_INDEX, 4); // VBE_DISPI_INDEX_ENABLE
+        hal_outw(VBE_DISPI_IOPORT_INDEX, 4); // Disable
         hal_outw(VBE_DISPI_IOPORT_DATA, 0); 
         
-        hal_outw(VBE_DISPI_IOPORT_INDEX, 7); // VBE_DISPI_INDEX_VIRT_HEIGHT
+        hal_outw(VBE_DISPI_IOPORT_INDEX, 7); // Virtual Height x2
         hal_outw(VBE_DISPI_IOPORT_DATA, vinfo.height * 2);
 
-        // 0x01 = Enable, 0x40 = LFB
-        hal_outw(VBE_DISPI_IOPORT_INDEX, 4); 
+        // Явно выставляем отображение на самую первую страницу (Y = 0)
+        hal_outw(VBE_DISPI_IOPORT_INDEX, VBE_DISPI_INDEX_Y_OFFSET);
+        hal_outw(VBE_DISPI_IOPORT_DATA, 0);
+
+        hal_outw(VBE_DISPI_IOPORT_INDEX, 4); // Enable + LFB
         hal_outw(VBE_DISPI_IOPORT_DATA, 0x01 | 0x40); 
 
         size_bytes *= 2; 
     } else {
-        printf("VideoDriver: Real hardware detected. Using software rendering.\n");
         is_bga_available = 0;
     }
 
+    current_page = 0;
+
     uint64_t mapped_vaddr = 0;
     if (sysmap_phys(vinfo.framebuffer_addr, size_bytes, &mapped_vaddr) != SYS_RES_OK) {
-        printf("VideoDriver: Failed to map framebuffer! Check permissions.\n");
         return -1;
     }
-    
     framebuffer = (uint32_t*)mapped_vaddr;
 
-    system_info_t info;
-    get_sysinfo(&info);
-    uint32_t sysflags = info.flags;
-    
-    sysflags &= ~CAN_PRINT;
-
-    sysedit_sys_flags(sysflags);
-
+    uint32_t total_clear_height = is_bga_available ? (vinfo.height * 2) : vinfo.height;
     uint32_t bg_color = make_color(0, 0, 0);
-    fill_rect(0, 0, vinfo.width, vinfo.height, bg_color);
-    
-    printf("VideoDriver: Ready and waiting for commands...\n");
+    fill_rect(0, 0, vinfo.width, total_clear_height, bg_color);
 
-	set_thread_priority(0, THREAD_PRIO_REALTIME);
+    set_thread_priority(0, THREAD_PRIO_REALTIME);
 
     message_t msg;
     while(1) {
         ipc_recv_ex(0, MSG_TYPE_VIDEO, MSG_SUBTYPE_NONE, 0, MSG_FLAG_NEW_ID, &msg);
-        
         handle_video_request(&msg);
     }
 

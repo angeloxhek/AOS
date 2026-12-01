@@ -341,25 +341,24 @@ void kernel_free(void* ptr) {
 // -------------------------
 
 process_t* create_process(const char* name) {
+	static apid_t next_pid = 1;
+	
     process_t* new_proc = (process_t*)kernel_malloc(sizeof(process_t));
-    if (!new_proc) return 0;
+    if (unlikely(!new_proc)) return 0;
     kernel_memset(new_proc, 0, sizeof(process_t));
-
-    static apid_t next_pid = 1;
-    new_proc->id = next_pid++;
-    if (name) kernel_strncpy(new_proc->name, name, 31);
-	new_proc->user.raw = current_thread->owner->user.raw;
-
+    
     new_proc->page_directory = hal_create_address_space();
-    if (!new_proc->page_directory) {
+    if (unlikely(!new_proc->page_directory)) {
         kernel_free(new_proc);
         return 0;
     }
-
-    new_proc->next_shm_vaddr = 0x600000000000ULL;
-	new_proc->ipc_queue_limit = 256;
 	
 	new_proc->peb_phys_page = pmm_alloc_block();
+	if (unlikely(!new_proc->peb_phys_page)) {
+		hal_destroy_address_space(new_proc);
+		kernel_free(new_proc);
+		return 0;
+	}
 
 	hal_map_page_in_space((uint64_t)new_proc->page_directory, PEB_VIRT_ADDR, new_proc->peb_phys_page, 0x5);
 
@@ -370,9 +369,18 @@ process_t* create_process(const char* name) {
 	peb->pid = new_proc->id;
 	peb->pending_msgs = 0;
 	get_time_info(&peb->startup_time);
-	if (name) kernel_strncpy(peb->process_name, name, 31);
+	if (likely(name)) {
+		kernel_strncpy(peb->process_name, name, 31);
+		kernel_strncpy(new_proc->name, name, 31);
+	}
 
 	temp_unmap(kvirt);
+	
+	new_proc->next_shm_vaddr = 0x600000000000ULL;
+	new_proc->ipc_queue_limit = 256;
+	
+	new_proc->id = next_pid++;
+	new_proc->user.raw = current_thread->owner->user.raw;
 
     return new_proc;
 }
