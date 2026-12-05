@@ -12,6 +12,8 @@ MKDIR ?= mkdir
 RM ?= rm
 TAR ?= tar
 
+SRC_DIR = $(CURDIR)/data
+ARCH_DIR = $(SRC_DIR)/arch/$(ARCH)
 ABUILD_DIR = $(CURDIR)/build
 BUILD_DIR = $(ABUILD_DIR)/$(ARCH)
 TEMP_DIR = $(CURDIR)/temp
@@ -24,7 +26,7 @@ LINUX_DIR = $(DISK_DIR)/linux
 AOSLIB_DIR    = $(CURDIR)/sdk/aoslib
 AOSLIBLIN_DIR = $(CURDIR)/sdk/aosliblin
 
-include data/arch/$(ARCH)/arch.mk
+include $(ARCH_DIR)/arch.mk
 
 ifeq ($(V),1)
     Q :=
@@ -45,14 +47,14 @@ BROWN  := \033[0;33m
 GRAY   := \033[0;37m
 NC     := \033[0m
 
-KERNEL_INC    = -I $(CURDIR)/data/include -I $(CURDIR)/data/arch/$(ARCH)
+KERNEL_INC    = -I $(SRC_DIR)/include -I $(ARCH_DIR)
 SDK_INC       = -I $(AOSLIB_DIR)/include
 LIBC_CFLAGS   = -I $(AOSLIBLIN_DIR)/include $(SDK_INC)
 
 COMMON_CFLAGS = -Wall -Wextra -std=gnu11 -fno-omit-frame-pointer -ffreestanding -fno-pic -fno-pie -fstack-protector \
 				-ffunction-sections -fdata-sections
 
-KERNEL_CFLAGS = $(COMMON_CFLAGS) $(ARCH_CFLAGS) $(ARCH_KERNEL_CFLAGS) $(KERNEL_INC) $(SDK_INC)
+KERNEL_CFLAGS = $(COMMON_CFLAGS) $(ARCH_CFLAGS) $(ARCH_KERNEL_CFLAGS) $(KERNEL_INC) $(SDK_INC) -fmacro-prefix-map=/mnt/d/projects/aos/data/=
 USER_COMMON_CFLAGS = $(COMMON_CFLAGS) -mpreferred-stack-boundary=4 -fno-asynchronous-unwind-tables $(ARCH_CFLAGS) $(ARCH_USER_CFLAGS)
 LIB_CFLAGS = $(USER_COMMON_CFLAGS) -nostdinc
 DRV_CFLAGS = $(USER_COMMON_CFLAGS) $(SDK_INC) -nostdinc

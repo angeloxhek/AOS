@@ -3,7 +3,7 @@
 uint64_t* pml4_table_virt = 0;
 
 extern uint64_t pmm_alloc_block(void);
-extern void* kernel_memset(void* ptr, uint8_t value, uint64_t n);
+extern void* kernel_memset(void* ptr, int value, size_t n);
 extern void* temp_map(uint64_t phys_addr);
 extern void temp_unmap(void* virt_ptr);
 

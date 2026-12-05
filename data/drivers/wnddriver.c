@@ -26,27 +26,23 @@ agfx_ui_theme_t wm_theme;
 static agfx_font_t wm_font;
 static int has_font = 0;
 
-#define MIN(a, b) ((a) < (b) ? (a) : (b))
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
-#define CLAMP(v, min_v, max_v) (MAX((min_v), MIN((v), (max_v))))
-
 typedef struct syswindow {
-    int win_id;              // Уникальный ID окна
-    apid_t owner_pid;        // PID программы
-    int x, y;                // Позиция
-    int w, h;                // Размеры
-    uint64_t shm_id;         // ID разделяемой памяти
-    uint32_t* pixels;        // Указатель на пиксели клиента
-    uint32_t flags;          // WND_FLAG_*
-    agfx_surface_t surface;  // Поверхность AGFX
-    char title[32];          // Заголовок окна
-    int is_minimized;        // Флаг сворачивания
-    int is_maximized;        // Флаг развертывания
-    int orig_x, orig_y;      // Для восстановления размера
+    int win_id;
+    apid_t owner_pid;
+    int x, y;
+    int w, h;
+    uint64_t shm_id;
+    uint32_t* pixels;
+    uint32_t flags;
+    agfx_surface_t surface;
+    char title[32];
+    int is_minimized;
+    int is_maximized;
+    int orig_x, orig_y;
     int orig_w, orig_h;  
 	
-    struct syswindow* next;  // Окно ВЫШЕ
-    struct syswindow* prev;  // Окно НИЖЕ
+    struct syswindow* next;
+    struct syswindow* prev;
 } syswindow_t;
 
 syswindow_t* bottom_window = 0;
@@ -187,7 +183,7 @@ void draw_all_windows(int clip_x, int clip_y, int clip_w, int clip_h) {
 
     syswindow_t* current = bottom_window;
     while (current) {
-        if (current->is_minimized) { // <-- Пропускаем свернутые окна
+        if (current->is_minimized) {
             current = current->next;
             continue;
         }

@@ -240,7 +240,7 @@ __attribute__((noreturn)) void kernel_error_ex(uint64_t code, const char* msg, u
     _kprint_error(buff);
 	_kprint_error("\n");
 	if (msg) {
-		_kprint_error("MSG: \"");
+		_kprint_error("  MSG: \"");
 		_kprint_error(msg);
 		_kprint_error("\"\n");
 	}
@@ -264,16 +264,6 @@ __attribute__((noreturn)) void kernel_error_ex(uint64_t code, const char* msg, u
 __attribute__((noreturn, used)) void __stack_chk_fail(void) {
     kernel_error(0x1, (uint64_t)__builtin_return_address(0), 0, 0, 0);
     unreach();
-}
-
-__attribute__((noreturn, used)) void breakpoint(){
-    kprint("Breakpoint :-)");
-    hal_halt();
-}
-
-__attribute__((used)) void pausepoint(){
-    kprint("Pausepoint. Press any key to continue :3\n");
-    hal_debug_pause();
 }
 
 #ifdef DEBUG_MODE
@@ -325,7 +315,7 @@ __attribute__((used)) void debug_print_thread(thread_t* th) {
     
     if (th->owner) {
         _kprint_error("; process name: \"");
-        kernel_strncpy(buf, th->owner->name, 32);
+        kernel_strlcpy(buf, th->owner->name, 32);
         _kprint_error(buf);
         _kprint_error("\"; PID: ");
         uint32_to_hex(th->owner->id, buf);
@@ -470,7 +460,7 @@ __attribute__((used)) void debug_dump_process_memory(process_t* proc, uint64_t s
 
     char buf[64];
     _kprint_error("\n=== MEMORY DUMP FOR PROCESS: \"");
-    kernel_strncpy(buf, proc->name, 32);
+    kernel_strlcpy(buf, proc->name, 32);
     _kprint_error(buf);
     _kprint_error("\" (PID: ");
     uint32_to_hex(proc->id, buf);

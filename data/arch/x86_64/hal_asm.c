@@ -113,13 +113,6 @@ void hal_debug_print_early(const char* str) {
     }
 }
 
-void hal_debug_pause(void) {
-    while ((hal_inb(0x64) & 1) == 0) {
-        hal_cpu_relax();
-    }
-    hal_inb(0x60);
-}
-
 extern registers_t* last_exception_regs;
 
 uint64_t hal_get_frame_pointer(void) {

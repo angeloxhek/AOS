@@ -41,4 +41,10 @@ extern st_flags_t state;
 #define KERNEL_MESSAGES_COUNT 9
 extern const char* const kernel_messages[KERNEL_MESSAGES_COUNT];
 
+extern uint64_t kprng_p;
+extern uint64_t kprng_g;
+extern uint64_t kprng_w;
+extern uint64_t kprng_x;
+extern spinlock_t kprng_lock;
+
 #endif /* KERNEL_INTERNAL_H */

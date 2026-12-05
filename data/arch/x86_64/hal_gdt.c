@@ -12,7 +12,7 @@ kernel_tcb_t kernel_tcb = {
 __attribute__((aligned(16)))
 uint8_t default_fpu_state[512];
 
-extern void* kernel_memset(void* ptr, uint8_t value, uint64_t n);
+extern void* kernel_memset(void* ptr, int value, size_t n);
 
 static void gdt_set_gate(int num, uint64_t base, uint64_t limit, uint8_t access, uint8_t gran) {
     gdt[num].base_low = (base & 0xFFFF);

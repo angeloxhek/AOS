@@ -3,7 +3,7 @@
 extern void switch_to_task(thread_t* prev, thread_t* next);
 extern void trampoline_enter_user(void);
 extern void trampoline_enter_kernel(void);
-extern void kernel_memcpy(void* dest, const void* src, uint64_t n);
+extern void* kernel_memcpy(void* dest, const void* src, size_t n);
 extern struct tss_entry_t tss;
 extern kernel_tcb_t kernel_tcb;
 

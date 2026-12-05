@@ -1,10 +1,25 @@
 #include <kernel/internal.h>
 
+#define CLDIFF_H_NOFORCEINLINE
+#define CLDIFF_H_NOAVX
+#include <cldiff.h>
+
 // -------------------------
 //        Scheduler
 // -------------------------
 
 void init_scheduler() {
+#define _(x) x+=(x*x|5)
+	uint64_t tsc = hal_get_random_seed();
+    kprng_p = tsc ^ (uint64_t)(&kernel_process);
+	_(tsc);
+    kprng_g = (boot_time ^ tsc) + kprng_p;
+	_(tsc);
+    kprng_w = (uint64_t)(&kernel_process) + (tsc * (kprng_p + kprng_g));
+	_(tsc);
+    kprng_x = ((tsc >> 32) | 1ULL) + ((kprng_g ^ kprng_w) * kprng_g);
+#undef _
+	
     kernel_memset(&kernel_process, 0, sizeof(process_t));
     kernel_process.id = 0;
 	kernel_process.user.user.uid = 1;
@@ -14,7 +29,7 @@ void init_scheduler() {
     kernel_process.ipc_queue_limit = 256;
     
     thread_t* kthread = (thread_t*)kernel_malloc(sizeof(thread_t));
-    if (!kthread) kernel_error(0x5, 0, 0, 0, 0);
+    if (unlikely(!kthread)) kernel_error(0x5, 0, 0, 0, 0);
     kernel_memset(kthread, 0, sizeof(thread_t));
     kthread->stack_base = (uint64_t)kernel_stack;
     
@@ -31,11 +46,11 @@ void init_scheduler() {
 
 thread_t* create_thread_core(uint64_t root_phys, process_t* owner, thread_state_t state) {
     thread_t* t = (thread_t*)kernel_malloc(sizeof(thread_t));
-    if (!t) return 0;
+    if (unlikely(!t)) return 0;
     kernel_memset(t, 0, sizeof(thread_t));
     
     void* stack = kernel_malloc(KERNEL_STACK_SIZE);
-    if (!stack) {
+    if (unlikely(!stack)) {
         kernel_free(t);
         return 0;
     }
@@ -65,7 +80,7 @@ thread_t* create_user_thread(uint64_t entry_point, uint64_t user_stack, uint64_t
     uint64_t irq = hal_irq_save();
     thread_t* t = create_thread_core(cr3_phys, proc, state);
 	
-	if (!t) {
+	if (unlikely(!t)) {
 		hal_irq_restore(irq);
 		return 0;
 	}
@@ -95,7 +110,13 @@ thread_t* create_user_thread(uint64_t entry_point, uint64_t user_stack, uint64_t
     tcb->tcb_self     = (void*)fs_base;
     tcb->tid          = t->tid;
     tcb->pid          = t->owner->id;
-    tcb->stack_canary = hal_get_random_seed() ^ 0x595e9fbd94fda766ULL ^ (uint64_t)t->tid;
+	spinlock_acquire(&kprng_lock);
+    tcb->stack_canary = cldiffv3_fast(&kprng_p, &kprng_g, &kprng_w, &kprng_x);
+	tcb->prng_p       = (kprng_p ^ kprng_w) + (kprng_g ^ kprng_x);
+	tcb->prng_w       = (kprng_w - ~kprng_x) ^ (~kprng_p - kprng_g);
+	tcb->prng_g       = (~tcb->stack_canary * (tcb->tid + tcb->pid)) + ((~tcb->prng_p) & (~tcb->prng_w));
+	tcb->prng_x       = (~(tcb->prng_p + tcb->prng_w + tcb->prng_g)) + ((kprng_x ^ fs_base) * (kprng_x ^ (uint64_t)t->stack_base) | 0x05050505);
+	spinlock_release(&kprng_lock);
 
     hal_set_current_address_space(old_space);
     
@@ -114,7 +135,7 @@ thread_t* create_kernel_thread(void (*entry)(void), thread_state_t state) {
     uint64_t irq = hal_irq_save();
     thread_t* t = create_thread_core(hal_get_current_address_space(), &kernel_process, state);
 	
-	if (!t) {
+	if (unlikely(!t)) {
 		hal_irq_restore(irq);
 		return 0;
 	}
@@ -173,7 +194,7 @@ void schedule() {
     }
 
     if (next == prev) {
-	hal_irq_restore(irq);
+		hal_irq_restore(irq);
         return;
     }
     
@@ -342,7 +363,7 @@ int sleep_while_zero(uint64_t (*func)(void*), void* arg, uint64_t timeout_ms, ui
 }
 
 void get_time_info(time_info_t* out) {
-	if (!out) return;
+	if (unlikely(!out)) return;
 	out->uptime = ticks;
 	out->boot_time = boot_time;
 	out->frequency = TIMER_FREQ;

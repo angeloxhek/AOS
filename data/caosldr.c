@@ -55,6 +55,12 @@ apid_t input_driver_pid = 0;
 shm_object_t* shm_global_list = 0;
 uint64_t next_shm_id = 1;
 
+uint64_t kprng_p = 0;
+uint64_t kprng_g = 0;
+uint64_t kprng_w = 0;
+uint64_t kprng_x = 0;
+spinlock_t kprng_lock = 0;
+
 
 // --------------------------
 //       Time Utils
@@ -97,33 +103,105 @@ uint64_t rtc_to_unix(uint8_t sec, uint8_t min, uint8_t hour,
 //        Data Utils
 // --------------------------
 
-void* kernel_memset(void* ptr, uint8_t value, uint64_t n) {
-    uint64_t pattern = (uint64_t)value;
+void* kernel_memset(void* ptr, int value, size_t n) {
+	if (unlikely(n == 0)) return ptr;
+	kguard_if ("Null pointer in kernel_memset", !ptr, ptr, value, n) return ptr;
+    uint8_t* p8 = (uint8_t*)ptr;
+    uint8_t byte_val = (uint8_t)value;
+    if (n < sizeof(uintptr_t) * 2) {
+        while (n--) *p8++ = byte_val;
+        return ptr;
+    }
+    while (((uintptr_t)p8 & (sizeof(uintptr_t) - 1)) != 0) {
+        *p8++ = byte_val;
+        n--;
+    }
+    uintptr_t pattern = byte_val;
     pattern |= pattern << 8;
+#if UINTPTR_MAX >= 0xFFFFFFFFU
     pattern |= pattern << 16;
+#endif
+#if UINTPTR_MAX >= 0xFFFFFFFFFFFFFFFFULL
     pattern |= pattern << 32;
-    uint64_t* ptr_64 = (uint64_t*)ptr;
-    uint64_t chunks = n / 8;
-    uint64_t remainder = n % 8;
-    while (chunks--) {
-        *ptr_64++ = pattern;
+#endif
+    aligned_word_t* p_word = (aligned_word_t*)p8;
+    size_t words = n / sizeof(uintptr_t);
+    size_t unrolled = words >> 3;
+    while (unrolled--) {
+        p_word[0] = pattern; p_word[1] = pattern;
+        p_word[2] = pattern; p_word[3] = pattern;
+        p_word[4] = pattern; p_word[5] = pattern;
+        p_word[6] = pattern; p_word[7] = pattern;
+        p_word += 8;
     }
-    uint8_t* ptr_8 = (uint8_t*)ptr_64;
-    while (remainder--) {
-        *ptr_8++ = value;
-    }
-
+    size_t rem_words = words & 7;
+    while (rem_words--) *p_word++ = pattern;
+    p8 = (uint8_t*)p_word;
+    size_t rem_bytes = n & (sizeof(uintptr_t) - 1);
+    while (rem_bytes--) *p8++ = byte_val;
     return ptr;
 }
 
-void kernel_memcpy(void* dest, const void* src, uint64_t n) {
-	uint64_t n1 = n / 8, n2 = n % 8;
-    uint64_t* d1 = dest;
-    const uint64_t* s1 = src;
-    while (n1--) *d1++ = *s1++;
-	uint8_t* d2 = (uint8_t*)d1;
-    const uint8_t* s2 = (const uint8_t*)s1;
-	while (n2--) *d2++ = *s2++;
+void* kernel_memcpy(void* dest, const void* src, size_t n) {
+	if (unlikely(n == 0)) return dest;
+	kguard_if ("Null pointer in kernel_memcpy", !dest || !src, dest, src, n) return dest;
+    uint8_t* d8 = (uint8_t*)dest;
+    const uint8_t* s8 = (const uint8_t*)src;
+    if (n < sizeof(uintptr_t) * 2) {
+        while (n--) *d8++ = *s8++;
+        return dest;
+    }
+    while (((uintptr_t)d8 & (sizeof(uintptr_t) - 1)) != 0) {
+        *d8++ = *s8++;
+        n--;
+    }
+#if FAST_UNALIGNED_ACCESS
+    aligned_word_t* d_word = (aligned_word_t*)d8;
+    const unaligned_word_t* s_word = (const unaligned_word_t*)s8;
+    size_t words = n / sizeof(uintptr_t);
+    size_t unrolled = words >> 3;
+    while (unrolled--) {
+        d_word[0] = s_word[0]; d_word[1] = s_word[1];
+        d_word[2] = s_word[2]; d_word[3] = s_word[3];
+        d_word[4] = s_word[4]; d_word[5] = s_word[5];
+        d_word[6] = s_word[6]; d_word[7] = s_word[7];
+        d_word += 8; s_word += 8;
+    }
+    size_t rem_words = words & 7;
+    while (rem_words--) *d_word++ = *s_word++;
+    d8 = (uint8_t*)d_word;
+    s8 = (const uint8_t*)s_word;
+    n &= (sizeof(uintptr_t) - 1);
+#else
+    if (((uintptr_t)s8 & (sizeof(uintptr_t) - 1)) == 0) {
+        aligned_word_t* d_word = (aligned_word_t*)d8;
+        const aligned_word_t* s_word = (const aligned_word_t*)s8;
+        size_t words = n / sizeof(uintptr_t);
+        size_t unrolled = words >> 3;
+        while (unrolled--) {
+            d_word[0] = s_word[0]; d_word[1] = s_word[1];
+            d_word[2] = s_word[2]; d_word[3] = s_word[3];
+            d_word[4] = s_word[4]; d_word[5] = s_word[5];
+            d_word[6] = s_word[6]; d_word[7] = s_word[7];
+            d_word += 8; s_word += 8;
+        }
+        size_t rem_words = words & 7;
+        while (rem_words--) *d_word++ = *s_word++;
+        d8 = (uint8_t*)d_word;
+        s8 = (const uint8_t*)s_word;
+        n &= (sizeof(uintptr_t) - 1);
+    } else {
+        size_t unrolled_bytes = n >> 3;
+        while (unrolled_bytes--) {
+            d8[0] = s8[0]; d8[1] = s8[1]; d8[2] = s8[2]; d8[3] = s8[3];
+            d8[4] = s8[4]; d8[5] = s8[5]; d8[6] = s8[6]; d8[7] = s8[7];
+            d8 += 8; s8 += 8;
+        }
+        n &= 7;
+    }
+#endif
+    while (n--) *d8++ = *s8++;
+    return dest;
 }
 
 void kernel_to_upper(char* s) {
@@ -134,38 +212,91 @@ void kernel_to_upper(char* s) {
 }
 
 int kernel_strcmp(const char* s1, const char* s2) {
-    while (*s1 && (*s1 == *s2)) { s1++; s2++; }
-    return *(unsigned char*)s1 - *(unsigned char*)s2;
-}
-
-char *kernel_strcpy(char *dest, const char *src) {
-    char *start = dest;
-    while ((*dest++ = *src++));
-    return start;
-}
-
-char *kernel_strncpy(char *dest, const char *src, uint64_t n) {
-    char *start = dest;
-    while (n > 0 && *src != '\0') {
-        *dest++ = *src++;
-        n--;
+    if (unlikely(s1 == s2)) return 0;
+	kguard_if ("Null pointer in kernel_strcmp", !s1 || !s2, s1, s2) return !s1 ? -1 : 1;
+    const uint8_t* a8 = (const uint8_t*)s1;
+    const uint8_t* b8 = (const uint8_t*)s2;
+    while (((uintptr_t)a8 & (sizeof(uintptr_t) - 1)) != 0) {
+        if (*a8 != *b8 || *a8 == '\0') return (int)*a8 - (int)*b8;
+        a8++; b8++;
     }
-    while (n > 0) {
-        *dest++ = '\0';
-        n--;
+#if FAST_UNALIGNED_ACCESS
+    while (SAFE_WORD_READ(b8)) {
+        uintptr_t w1 = *(const aligned_word_t*)a8;
+        uintptr_t w2 = *(const unaligned_word_t*)b8;
+        if (w1 != w2 || HAS_ZERO_BYTE(w1)) break;
+        a8 += sizeof(uintptr_t);
+        b8 += sizeof(uintptr_t);
     }
-    return start;
+#else
+    if (((uintptr_t)b8 & (sizeof(uintptr_t) - 1)) == 0) {
+        const aligned_word_t* a_word = (const aligned_word_t*)a8;
+        const aligned_word_t* b_word = (const aligned_word_t*)b8;
+        while (1) {
+            uintptr_t w1 = *a_word;
+            uintptr_t w2 = *b_word;
+            if (w1 != w2 || HAS_ZERO_BYTE(w1)) break;
+            a_word++; b_word++;
+        }
+        a8 = (const uint8_t*)a_word;
+        b8 = (const uint8_t*)b_word;
+    }
+#endif
+    while (*a8 && (*a8 == *b8)) { a8++; b8++; }
+    return (int)*a8 - (int)*b8;
 }
 
-
-uint64_t kernel_strnlen(const char* s, uint64_t maxlen) {
-    uint64_t len = 0;
-    while (len < maxlen && s[len] != '\0') {
-        len++;
+size_t kernel_strlcpy(char* dest, const char* src, size_t size) {
+	kguard_if ("Null src in kernel_strlcpy", !src, dest, src, size) {
+        if (size > 0 && dest) {
+            dest[0] = '\0';
+        }
+        return 0;
     }
-    return len;
+    kguard_if ("Null dest with non-zero size in kernel_strlcpy", !dest && size > 0, dest, src, size) {
+        return 0;
+    }
+    size_t src_len = kernel_strlen(src);
+    if (size != 0) {
+        size_t copy_len = (src_len >= size) ? (size - 1) : src_len;
+        if (copy_len > 0) kernel_memcpy(dest, src, copy_len);
+        dest[copy_len] = '\0';
+    }
+    return src_len;
 }
 
+size_t kernel_strnlen(const char* s, size_t maxlen) {
+    if (unlikely(maxlen == 0)) return 0;
+	kguard_if ("Null pointer in kernel_strnlen", !s, s, maxlen) return 0;
+    const uint8_t* p8 = (const uint8_t*)s;
+    size_t rem = maxlen;
+    while (rem > 0 && ((uintptr_t)p8 & (sizeof(uintptr_t) - 1)) != 0) {
+        if (*p8 == '\0') return (size_t)((const char*)p8 - s);
+        p8++; rem--;
+    }
+    const aligned_word_t* p_word = (const aligned_word_t*)p8;
+    const size_t word_size = sizeof(uintptr_t);
+    const size_t block_size = word_size * 4;
+    while (rem >= block_size) {
+        if (HAS_ZERO_BYTE(p_word[0])) break;
+        if (HAS_ZERO_BYTE(p_word[1])) { p_word += 1; rem -= word_size; break; }
+        if (HAS_ZERO_BYTE(p_word[2])) { p_word += 2; rem -= word_size * 2; break; }
+        if (HAS_ZERO_BYTE(p_word[3])) { p_word += 3; rem -= word_size * 3; break; }
+        p_word += 4;
+        rem -= block_size;
+    }
+    while (rem >= word_size) {
+        if (HAS_ZERO_BYTE(*p_word)) break;
+        p_word++;
+        rem -= word_size;
+    }
+    p8 = (const uint8_t*)p_word;
+    while (rem > 0) {
+        if (*p8 == '\0') return (size_t)((const char*)p8 - s);
+        p8++; rem--;
+    }
+    return maxlen;
+}
 
 // -------------------------
 //    Hardware Callbacks
@@ -173,9 +304,8 @@ uint64_t kernel_strnlen(const char* s, uint64_t maxlen) {
 
 void kernel_on_timer_tick(void) {
     ticks++;
-    if (current_thread != 0) {
-        schedule();
-    }
+    kunreach_safe("Current thread is null", current_thread == 0);
+	schedule();
 }
 
 void kernel_on_input_irq(int irq_number) {
@@ -197,11 +327,17 @@ void kernel_on_input_irq(int irq_number) {
 }
 
 __attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uint64_t instruction_pointer, uint64_t err_code, uint64_t fault_addr) {
-    kunreach_safe("User exception without thread/owner", !current_thread || !current_thread->owner);
+    kunreach_safe("User exception without thread/owner",
+              !current_thread || !current_thread->owner,
+              current_thread,
+              current_thread ? current_thread->owner : 0,
+              int_no,
+              instruction_pointer);
 
     char buf[32];
     kprint_error("Killing process: ");
-    kprint_error(current_thread->owner->name);
+    kernel_strlcpy(buf, current_thread->owner->name, 32);
+	kprint_error(buf);
     kprint_error(" (PID: ");
     uint64_to_dec(current_thread->owner->id, buf);
     kprint_error(buf);
@@ -368,10 +504,11 @@ process_t* create_process(const char* name) {
 	aos_peb_t* peb = (aos_peb_t*)kvirt;
 	peb->pid = new_proc->id;
 	peb->pending_msgs = 0;
+	peb->user.raw = current_thread->owner->user.raw;
 	get_time_info(&peb->startup_time);
 	if (likely(name)) {
-		kernel_strncpy(peb->process_name, name, 31);
-		kernel_strncpy(new_proc->name, name, 31);
+		kernel_strlcpy(peb->process_name, name, 32);
+		kernel_strlcpy(new_proc->name, name, 32);
 	}
 
 	temp_unmap(kvirt);
@@ -393,7 +530,7 @@ process_t* create_process(const char* name) {
 int64_t register_driver(driver_type_t type, const char* user_name, uint32_t perms, uint16_t* allowed_ports, process_t* process) {
     char name_buf[DRIVER_NAME_MAX];
     kernel_memset(name_buf, 0, DRIVER_NAME_MAX);
-    if (user_name != 0) {
+    if (unlikely(user_name != 0)) {
         return -1;
     }
     
@@ -401,18 +538,18 @@ int64_t register_driver(driver_type_t type, const char* user_name, uint32_t perm
     
     driver_info_t* cur = drivers_list_head;
     while (cur) {
-        if (type != DT_NONE && type != DT_USER && cur->type == type) {
+        if (unlikely(type != DT_NONE && type != DT_USER && cur->type == type)) {
             hal_irq_restore(irq);
             return -2;
         }
-        if (name_buf[0] != 0 && kernel_strcmp(cur->name, name_buf) == 0) {
+        if (unlikely(name_buf[0] != 0 && kernel_strcmp(cur->name, name_buf) == 0)) {
             hal_irq_restore(irq);
             return -3;
         }
         cur = cur->next;
     }
     driver_info_t* new_driver = (driver_info_t*)kernel_malloc(sizeof(driver_info_t));
-    if (!new_driver) {
+    if (unlikely(!new_driver)) {
         hal_irq_restore(irq);
         return -4;
     }
@@ -479,13 +616,13 @@ uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size) {
     while (1) {
         tar_header_t* header = (tar_header_t*)ptr;
         
-        if (header->name[0] == '\0') break; 
+        if (unlikely(header->name[0] == '\0')) break; 
         
         uint64_t file_size = octal_to_int(header->size);
         
         if (kernel_strcmp(header->name, name) == 0) {
             uint8_t* file_buf = (uint8_t*)kernel_malloc(file_size);
-            if (!file_buf) return 0;
+            if (unlikely(!file_buf)) return 0;
             
             kernel_memcpy(file_buf, ptr + 512, file_size);
 			if (out_size) *out_size = file_size;
@@ -505,12 +642,14 @@ uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size) {
 // -------------------------
 
 void spinlock_acquire(spinlock_t* lock) {
+	kunreach_safe("spinlock_acquire with null lock", !lock, lock);
     while (unlikely(__sync_lock_test_and_set(lock, 1))) {
         hal_cpu_relax();
     }
 }
 
 void spinlock_release(spinlock_t* lock) {
+	kunreach_safe("spinlock_release with null lock", !lock, lock);
     __sync_lock_release(lock);
 }
 
@@ -672,7 +811,7 @@ __attribute__((noreturn)) void idle_thread() {
 
         while (z) {
             thread_t* next_z = z->next_zombie;
-            if (z->stack_base && z->stack_base != (uint64_t)kernel_stack) {
+            if (likely(z->stack_base && z->stack_base != (uint64_t)kernel_stack)) {
                 kernel_free((void*)z->stack_base);
             }
             if (z->owner && z->owner->main_thread == z && z->owner != &kernel_process) {

@@ -4,7 +4,7 @@ extern uint64_t pmm_alloc_block(void);
 extern void pmm_free_block(uint64_t p_addr);
 extern void* temp_map(uint64_t phys);
 extern void temp_unmap(void* virt);
-extern void kernel_memcpy(void* dest, const void* src, uint64_t n);
+extern void* kernel_memcpy(void* dest, const void* src, size_t n);
 extern void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
 extern thread_t* current_thread;
 

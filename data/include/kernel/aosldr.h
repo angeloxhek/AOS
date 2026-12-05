@@ -174,14 +174,13 @@ uint64_t octal_to_int(const char* str);
 //        Data Utils
 // --------------------------
 
-void* kernel_memset(void* ptr, uint8_t value, uint64_t num);
-void kernel_memcpy(void* dest, const void* src, uint64_t n);
+void* kernel_memset(void* ptr, int value, size_t num);
+void* kernel_memcpy(void* dest, const void* src, size_t n);
 void kernel_to_upper(char* s);
 int kernel_strcmp(const char* s1, const char* s2);
-char *kernel_strcpy(char *dest, const char *src);
-char *kernel_strncpy(char *dest, const char *src, uint64_t n);
-uint64_t kernel_strnlen(const char* s, uint64_t maxlen);
-#define kernel_strlen(s) kernel_strnlen(s, UINT64_MAX)
+char *kernel_strncpy(char *dest, const char *src, size_t n);
+size_t kernel_strnlen(const char* s, size_t maxlen);
+#define kernel_strlen(s) kernel_strnlen(s, UINTPTR_MAX)
 
 
 // --------------------------
@@ -344,16 +343,28 @@ void serial_print(const char* str);
 
 __attribute__((noreturn)) void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
 #define kernel_error(code, a1, a2, a3, a4) kernel_error_ex(code, 0, a1, a2, a3, a4)
-#define kunreach_safe(msg, expr) \
+#define _KUNREACH_GET_MACRO(_0, _1, _2, _3, _4, NAME, ...) NAME
+#define _KUNREACH_IMPL(msg, expr, a1, a2, a3, a4) \
     do { \
         uint64_t _kguard_val = (uint64_t)(expr); \
         if (unlikely(_kguard_val)) { \
-            kernel_error_ex(0x3, msg "; " #expr "; " __FILE__ ":" STR(__LINE__), _kguard_val, 0, 0, 0); \
+            kernel_error_ex(0x3, msg "; " #expr "; " __FILE__ ":" STR(__LINE__), \
+                            (a1), (a2), (a3), (a4)); \
         } \
     } while (0)
+#define _KUNREACH_0(msg, expr)                 _KUNREACH_IMPL(msg, expr, _kguard_val, 0, 0, 0)
+#define _KUNREACH_1(msg, expr, a1)             _KUNREACH_IMPL(msg, expr, (uint64_t)(a1), 0, 0, 0)
+#define _KUNREACH_2(msg, expr, a1, a2)         _KUNREACH_IMPL(msg, expr, (uint64_t)(a1), (uint64_t)(a2), 0, 0)
+#define _KUNREACH_3(msg, expr, a1, a2, a3)     _KUNREACH_IMPL(msg, expr, (uint64_t)(a1), (uint64_t)(a2), (uint64_t)(a3), 0)
+#define _KUNREACH_4(msg, expr, a1, a2, a3, a4) _KUNREACH_IMPL(msg, expr, (uint64_t)(a1), (uint64_t)(a2), (uint64_t)(a3), (uint64_t)(a4))
+#define kunreach_safe(msg, ...) \
+    _KUNREACH_GET_MACRO(__VA_ARGS__, _KUNREACH_4, _KUNREACH_3, _KUNREACH_2, _KUNREACH_1, _KUNREACH_0)(msg, __VA_ARGS__)
+#define kguard_if(msg, cond, ...) \
+    if (unlikely(cond)) \
+        for (int _kguard_once = ({ kunreach_safe(msg, 1 /* state.system_flags & KERNEL_GUARD */, ##__VA_ARGS__); 1; }); \
+             _kguard_once; \
+             _kguard_once = 0)
 __attribute__((noreturn, used)) void __stack_chk_fail(void);
-__attribute__((noreturn, used)) void breakpoint();
-__attribute__((used)) void pausepoint();
 #ifdef DEBUG_MODE
 __attribute__((used)) void debug_print_thread(thread_t* th);
 __attribute__((used)) void debug_backtrace();

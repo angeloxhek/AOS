@@ -207,8 +207,7 @@ void generic_syscall_handler(syscall_args_t* args) {
             info.heap_limit = target_proc->heap_limit;
             info.user.raw = target_proc->user.raw;
 
-            if (unlikely(!target_proc->main_thread)) {
-                kunreach_safe("Main thread is null", 1 /* state.system_flags & KERNEL_GUARD */);
+            kguard_if ("Main thread is null", !target_proc->main_thread, target_proc) {
                 info.main_thread = 0;
             } else {
                 info.main_thread = target_proc->main_thread->tid;
@@ -216,9 +215,7 @@ void generic_syscall_handler(syscall_args_t* args) {
 
             info.threads_count = 0;
             t = ready_queue;
-            if (unlikely(!t)) {
-                kunreach_safe("Thread queue is empty", 1 /* state.system_flags & KERNEL_GUARD */);
-            } else {
+            kguard_if ("Thread queue is empty", !t) {} else {
                 do {
                     if (t->owner && t->owner->id == target_pid) {
                         info.threads_count++;
@@ -658,6 +655,10 @@ void generic_syscall_handler(syscall_args_t* args) {
             uint64_t irq = hal_irq_save();
             
             target->user.raw = new_auth_raw;
+			
+			aos_peb_t* peb = (aos_peb_t*)temp_map(target->peb_phys_page);
+			peb->user.raw = new_auth_raw;
+			temp_unmap((void*)peb);
             
             hal_irq_restore(irq);
             
