@@ -204,13 +204,6 @@ void* kernel_memcpy(void* dest, const void* src, size_t n) {
     return dest;
 }
 
-void kernel_to_upper(char* s) {
-    while (*s) {
-        if (*s >= 'a' && *s <= 'z') *s -= 32;
-        s++;
-    }
-}
-
 int kernel_strcmp(const char* s1, const char* s2) {
     if (unlikely(s1 == s2)) return 0;
 	kguard_if ("Null pointer in kernel_strcmp", !s1 || !s2, s1, s2) return !s1 ? -1 : 1;
@@ -246,26 +239,7 @@ int kernel_strcmp(const char* s1, const char* s2) {
     return (int)*a8 - (int)*b8;
 }
 
-size_t kernel_strlcpy(char* dest, const char* src, size_t size) {
-	kguard_if ("Null src in kernel_strlcpy", !src, dest, src, size) {
-        if (size > 0 && dest) {
-            dest[0] = '\0';
-        }
-        return 0;
-    }
-    kguard_if ("Null dest with non-zero size in kernel_strlcpy", !dest && size > 0, dest, src, size) {
-        return 0;
-    }
-    size_t src_len = kernel_strlen(src);
-    if (size != 0) {
-        size_t copy_len = (src_len >= size) ? (size - 1) : src_len;
-        if (copy_len > 0) kernel_memcpy(dest, src, copy_len);
-        dest[copy_len] = '\0';
-    }
-    return src_len;
-}
-
-size_t kernel_strnlen(const char* s, size_t maxlen) {
+static inline size_t kernel_strnlen(const char* s, size_t maxlen) {
     if (unlikely(maxlen == 0)) return 0;
 	kguard_if ("Null pointer in kernel_strnlen", !s, s, maxlen) return 0;
     const uint8_t* p8 = (const uint8_t*)s;
@@ -298,13 +272,32 @@ size_t kernel_strnlen(const char* s, size_t maxlen) {
     return maxlen;
 }
 
+size_t kernel_strlcpy(char* dest, const char* src, size_t size) {
+	kguard_if ("Null src in kernel_strlcpy", !src, dest, src, size) {
+        if (size > 0 && dest) {
+            dest[0] = '\0';
+        }
+        return 0;
+    }
+    kguard_if ("Null dest with non-zero size in kernel_strlcpy", !dest && size > 0, dest, src, size) {
+        return 0;
+    }
+    size_t src_len = kernel_strnlen(src, SIZE_MAX);
+    if (size != 0) {
+        size_t copy_len = (src_len >= size) ? (size - 1) : src_len;
+        if (copy_len > 0) kernel_memcpy(dest, src, copy_len);
+        dest[copy_len] = '\0';
+    }
+    return src_len;
+}
+
 // -------------------------
 //    Hardware Callbacks
 // -------------------------
 
 void kernel_on_timer_tick(void) {
     ticks++;
-    kunreach_safe("Current thread is null", current_thread == 0);
+    kassert(KGUARD_DETECT, "Current thread is null", current_thread == 0);
 	schedule();
 }
 
@@ -322,12 +315,13 @@ void kernel_on_input_irq(int irq_number) {
 	msg.param2 = irq_number;
 	msg.sender_pid = 0;
 	if (ipc_forward(input_driver_pid, &msg) != SYS_RES_OK) {
+		input_driver_pid = 0;
         hal_inb(0x60);
     }
 }
 
 __attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uint64_t instruction_pointer, uint64_t err_code, uint64_t fault_addr) {
-    kunreach_safe("User exception without thread/owner",
+    kassert(KGUARD_DETECT, "User exception without thread/owner",
               !current_thread || !current_thread->owner,
               current_thread,
               current_thread ? current_thread->owner : 0,
@@ -359,8 +353,7 @@ __attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uin
 
     kill_thread(current_thread, -((int)int_no));
     schedule();
-    kunreach_safe("Dead user thread resumed after exception", 1);
-	unreach();
+    kunreach_safe(KGUARD_DETECT, "Dead user thread resumed after exception");
 }
 
 
@@ -386,10 +379,7 @@ int expand_heap(uint64_t size) {
 
 void* kernel_malloc(uint64_t size) {
     if (unlikely(size == 0)) return 0;
-	if (unlikely(malloc_initialized != 0 && malloc_initialized != 1)) {
-		kernel_error(0x5, malloc_initialized, 0, 0, 0);
-		unreach();
-	}
+	kassert(MEMORY_ERROR, "Heap init flag corrupted", (malloc_initialized != 0 && malloc_initialized != 1), malloc_initialized);
     size = (size + 15) & ~15;
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&heap_lock);
@@ -642,14 +632,14 @@ uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size) {
 // -------------------------
 
 void spinlock_acquire(spinlock_t* lock) {
-	kunreach_safe("spinlock_acquire with null lock", !lock, lock);
+	kassert(KGUARD_DETECT, "spinlock_acquire with null lock", !lock, lock);
     while (unlikely(__sync_lock_test_and_set(lock, 1))) {
         hal_cpu_relax();
     }
 }
 
 void spinlock_release(spinlock_t* lock) {
-	kunreach_safe("spinlock_release with null lock", !lock, lock);
+	kassert(KGUARD_DETECT, "spinlock_release with null lock", !lock, lock);
     __sync_lock_release(lock);
 }
 
@@ -660,7 +650,7 @@ void spinlock_release(spinlock_t* lock) {
 
 void reset_state() {
 	kernel_memset(&state, 0, sizeof(st_flags_t));
-	state.system_flags = CAN_REGISTER_KERNEL_DRIVERS | CAN_PRINT;
+	state.system_flags = CAN_PRINT | KERNEL_GUARD;
 }
 
 
@@ -670,7 +660,13 @@ void reset_state() {
 
 void kernel_main(boot_info_t* boot_info) {
     reset_state();
-    if (unlikely(!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT))) {
+	serial_init();
+	if (unlikely(!boot_info)) {
+        hal_debug_print_early("BOOT INFO IS NULL!");
+        hal_halt();
+        unreach();
+    }
+    if (unlikely(!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT) || !boot_info->video.framebuffer_addr || !boot_info->video.framebuffer_addr_virt /*needed?*/)) {
         hal_debug_print_early("VIDEO IS NOT SUPPORTED!");
         hal_halt();
 		unreach();
@@ -678,58 +674,53 @@ void kernel_main(boot_info_t* boot_info) {
     font = &fontvgasys;
     video = &boot_info->video;
 	disk = &boot_info->disk;
-    _kclear();
-    _kprint("AOSLDR, hello from kernel...\n");
+    kclear();
+    kprint("AOSLDR, hello from kernel...\n");
+
+	kassert(BOOT_INFO_INVALID, "Boot magic is invalid. Maybe loader corrupted", boot_info->magic != BOOT_MAGIC, 0, boot_info->magic, BOOT_MAGIC, 0);
+	kassert(BOOT_INFO_INVALID, "Loader version isn't supported", boot_info->version != BOOT_VERSION, 1, boot_info->version, BOOT_VERSION, 0);
+	kassert(BOOT_INFO_INVALID, "Initrd corrupted", !boot_info->initrd_addr || boot_info->initrd_size <= 512, 3, boot_info->initrd_addr, boot_info->initrd_size, 0);
 
     char buff[32];
     kernel_memset(buff, 0, 32);
-    if (unlikely(boot_info->magic != BOOT_MAGIC)) {
-		kernel_error(0x8, 0, boot_info->magic, BOOT_MAGIC, 0);
-		unreach();
-	}
-    _kprint("Loader type: 0x");
+    kprint("Loader type: 0x");
     uint64_to_hex(boot_info->type, buff);
-    _kprint(buff);
-    _kprint("\n");
-	_kprint("Loader version: ");
+    kprint(buff);
+    kprint("\n");
+	kprint("Loader version: ");
     uint64_to_dec(boot_info->version, buff);
-    _kprint(buff);
-    _kprint("\n");
-	if (unlikely(boot_info->version != BOOT_VERSION)) kernel_error(0x8, 2, boot_info->version, BOOT_VERSION, 0);
-    if (unlikely(boot_info->type == BOOT_TYPE_UNKNOWN)) kernel_error(0x8, 2, boot_info->type, 0, 0);
-
+    kprint(buff);
+    kprint("\n");
+    
     hal_cpu_init();
     hal_syscall_init();
 
     uint64_t total_ram = hal_get_total_ram(boot_info);
     kernel_memset(buff, 0, 32);
     uint64_to_dec(total_ram / 1024 / 1024, buff);
-    _kprint("Total RAM: ");
-    _kprint(buff);
-    _kprint(" MB\n");
+    kprint("Total RAM: ");
+    kprint(buff);
+    kprint(" MB\n");
 
     hal_vm_init();
     init_pmm(total_ram, hal_get_pmm_bitmap_addr());
     hal_pmm_init_regions(boot_info);
-    _kprint("Memory is configured!\n");
+    kprint("Memory is configured!\n");
 
     hal_interrupts_init();
     hal_timer_init(TIMER_FREQ);
     boot_time = hal_get_boot_time();
 
     init_scheduler();
-    _kprint("Threads are set! We're safe\n");
+    kprint("Threads are set! We're safe\n");
     
-	serial_init();
     thread_t* t = create_kernel_thread(idle_thread, THREAD_READY);
 	
-	if (unlikely(!t)) kernel_error(0x2, 0x1, (uint64_t)t, (uint64_t)idle_thread, (max_blocks - used_blocks) * 4096);
+	kassert(STARTUP_ERROR, "Unable to create idle_thread", !t, 0x1, (uint64_t)t, (uint64_t)idle_thread, (max_blocks - used_blocks) * 4096);
 	idle_thread_ptr = t;
 	kernel_process.main_thread = t;
 
-	if (ready_queue == t) {
-		ready_queue = t->next;
-	}
+	if (ready_queue == t) ready_queue = t->next;
 	
 	thread_t* prev = t;
 	while (prev->next != t && prev->next != NULL) prev = prev->next;
@@ -745,14 +736,13 @@ void kernel_main(boot_info_t* boot_info) {
     elf_load_result_t* driver = (elf_load_result_t*)kernel_malloc(sizeof(elf_load_result_t));
     uint8_t* file_buf;
 	uint64_t file_size;
+	driver_type_t dt;
 
-     // --- AUTH Driver ---
+    // --- AUTH Driver ---
     kprint("Auth driver..\n");
+	dt = DT_AUTH;
     file_buf = load_file_initrd(initrd_vaddr, "AUTHDRIVER.ELF", &file_size); 
-    if (unlikely(!file_buf)) {
-        kernel_error(0x4, DT_AUTH, 0, 0, 0);
-		unreach();
-    }
+    if (unlikely(!file_buf)) goto load_file_initrd_error;
     
     kernel_memset(driver, 0, sizeof(elf_load_result_t));
     load_elf_raw("AUTHDRIVER.ELF", file_buf, file_size, driver); 
@@ -763,11 +753,9 @@ void kernel_main(boot_info_t* boot_info) {
 
     // --- VFS Driver ---
     kprint("VFS driver..\n");
+	dt = DT_VFS;
     file_buf = load_file_initrd(initrd_vaddr, "VFSDRIVER.ELF", &file_size);
-    if (!file_buf) {
-        kernel_error(0x4, DT_VFS, 0, 0, 0);
-		unreach();
-    }
+    if (!file_buf) goto load_file_initrd_error;
     
     kernel_memset(driver, 0, sizeof(elf_load_result_t));
     load_elf_raw("VFSDRIVER.ELF", file_buf, file_size, driver);
@@ -778,11 +766,9 @@ void kernel_main(boot_info_t* boot_info) {
 
     // --- INIT Driver ---
     kprint("Init driver..\n");
+	dt = DT_INIT;
     file_buf = load_file_initrd(initrd_vaddr, "INITDRIVER.ELF", &file_size);
-    if (!file_buf) {
-        kernel_error(0x4, DT_INIT, 0, 0, 0);
-		unreach();
-    }
+    if (!file_buf) goto load_file_initrd_error;
     
     kernel_memset(driver, 0, sizeof(elf_load_result_t));
     load_elf_raw("INITDRIVER.ELF", file_buf, file_size, driver);
@@ -796,9 +782,12 @@ void kernel_main(boot_info_t* boot_info) {
 	hal_disable_interrupts();
     kill_thread(current_thread, 0);
     schedule();
-	kunreach_safe("Bootstrap thread was killed but control was returned", 1);
+	kunreach_safe(KGUARD_DETECT, "Bootstrap thread was killed but control was returned");
 load_elf_error:
-	kernel_error(0x6, driver->result, driver->entry_point, 0, 0);
+	kernel_error(DRIVER_ERROR, dt, driver->result, driver->entry_point, 0);
+	unreach();
+load_file_initrd_error:
+	kernel_error(INITRD_ERROR, dt, initrd_vaddr, file_buf, file_size);
 	unreach();
 }
 

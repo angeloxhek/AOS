@@ -102,6 +102,7 @@ void hal_idle_cpu(void) {
 }
 
 void hal_debug_print_early(const char* str) {
+	serial_print(str);
     volatile uint16_t* vga_buffer = (volatile uint16_t*)0xB8000;
     for(int i = 0; i < 80 * 25; i++) {
         vga_buffer[i] = 0x4F00; 

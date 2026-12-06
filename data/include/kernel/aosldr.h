@@ -49,7 +49,7 @@ typedef struct {
 } __attribute__((packed)) tar_header_t;
 
 typedef struct st_flags {
-	uint32_t system_flags; // CAN_REGISTER_KERNEL_DRIVERS, CAN_PRINT, KERNEL_PANIC
+	uint32_t system_flags; // KERNEL_GUARD, CAN_PRINT, KERNEL_PANIC
 	uint16_t cpu_flags; // FSGSBASE
 } st_flags_t;
 
@@ -141,22 +141,26 @@ typedef struct malloc_header {
     int is_free;
     struct malloc_header* next;
 } __attribute__((aligned(16))) malloc_header_t;
+
+#define KERNEL_MESSAGES_COUNT     9
+#define NO_ERROR_DEBUG          0x0
+#define STACK_SMASHING_DETECTED 0x1
+#define STARTUP_ERROR           0x2
+#define KGUARD_DETECT           0x3
+#define INITRD_ERROR            0x4
+#define MEMORY_ERROR            0x5
+#define DRIVER_ERROR            0x6
+#define ISR_ERROR               0x7
+#define BOOT_INFO_INVALID       0x8
 	
 
 // -------------------------
 //     Print Functions
 // -------------------------
 
-void put_pixel(uint32_t x, uint32_t y, uint32_t color);
-void _kclear();
 void kclear();
-void kprint_scroll();
-void _kprint_char(int x_pos, int y_pos, char c, uint32_t fg, uint32_t bg);
-void kprint_char(char c, uint32_t color);
 void kprint(const char* str);
 void kprint_error(const char* str);
-void _kprint(const char* str);
-void _kprint_error(const char* str);
 
 
 // ------------------------
@@ -176,11 +180,8 @@ uint64_t octal_to_int(const char* str);
 
 void* kernel_memset(void* ptr, int value, size_t num);
 void* kernel_memcpy(void* dest, const void* src, size_t n);
-void kernel_to_upper(char* s);
 int kernel_strcmp(const char* s1, const char* s2);
-char *kernel_strncpy(char *dest, const char *src, size_t n);
-size_t kernel_strnlen(const char* s, size_t maxlen);
-#define kernel_strlen(s) kernel_strnlen(s, UINTPTR_MAX)
+size_t kernel_strlcpy(char* dest, const char* src, size_t size);
 
 
 // --------------------------
@@ -215,7 +216,6 @@ void generic_syscall_handler(syscall_args_t* regs);
 int expand_heap(uint64_t size);
 void* kernel_malloc(uint64_t size);
 void kernel_free(void* ptr);
-void* kernel_realloc(void* ptr, uint64_t new_size);
 
 
 // -------------------------
@@ -243,7 +243,6 @@ process_t* get_process_by_id(apid_t pid);
 uint64_t get_thread_list(apid_t target_pid, atid_t* user_buffer, uint64_t* max_elements);
 uint64_t get_proc_list(apid_t* user_buffer, uint64_t* max_elements);
 void schedule(void);
-void yield(void);
 
 
 // -------------------------
@@ -254,7 +253,6 @@ int64_t register_driver(driver_type_t type, const char* user_name, uint32_t perm
 apid_t get_driver_pid(driver_type_t type);
 driver_info_t* get_driver_by_pid(apid_t pid);
 apid_t get_driver_pid_by_name(const char* name);
-uint64_t get_driver_pid_sleep_wrapper(void* arg);
 
 
 // -------------------------
@@ -289,7 +287,6 @@ void spinlock_release(spinlock_t* lock);
 // -------------------------
 
 void sleep(uint64_t ms);
-int sleep_while_zero(uint64_t (*func)(void*), void* arg, uint64_t timeout_ms, uint64_t* out_result);
 void get_time_info(time_info_t* out);
 
 
@@ -341,29 +338,34 @@ void serial_print(const char* str);
 //          Debug
 // -------------------------
 
-__attribute__((noreturn)) void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
-#define kernel_error(code, a1, a2, a3, a4) kernel_error_ex(code, 0, a1, a2, a3, a4)
+__attribute__((noreturn)) void kernel_error_ex(uintptr_t code, const char* msg, uintptr_t arg1, uintptr_t arg2, uintptr_t arg3, uintptr_t arg4);
+#define kernel_error(code, a1, a2, a3, a4) kernel_error_ex((uintptr_t)(code), 0, (uintptr_t)(a1), (uintptr_t)(a2), (uintptr_t)(a3), (uintptr_t)(a4))
 #define _KUNREACH_GET_MACRO(_0, _1, _2, _3, _4, NAME, ...) NAME
-#define _KUNREACH_IMPL(msg, expr, a1, a2, a3, a4) \
+#define _KUNREACH_IMPL(code, msg, expr, a1, a2, a3, a4) \
     do { \
-        uint64_t _kguard_val = (uint64_t)(expr); \
+        uintptr_t _kguard_val = (uintptr_t)(expr); \
         if (unlikely(_kguard_val)) { \
-            kernel_error_ex(0x3, msg "; " #expr "; " __FILE__ ":" STR(__LINE__), \
+            kernel_error_ex((uintptr_t)(code), msg "; " #expr "; " __FILE__ ":" STR(__LINE__), \
                             (a1), (a2), (a3), (a4)); \
         } \
     } while (0)
-#define _KUNREACH_0(msg, expr)                 _KUNREACH_IMPL(msg, expr, _kguard_val, 0, 0, 0)
-#define _KUNREACH_1(msg, expr, a1)             _KUNREACH_IMPL(msg, expr, (uint64_t)(a1), 0, 0, 0)
-#define _KUNREACH_2(msg, expr, a1, a2)         _KUNREACH_IMPL(msg, expr, (uint64_t)(a1), (uint64_t)(a2), 0, 0)
-#define _KUNREACH_3(msg, expr, a1, a2, a3)     _KUNREACH_IMPL(msg, expr, (uint64_t)(a1), (uint64_t)(a2), (uint64_t)(a3), 0)
-#define _KUNREACH_4(msg, expr, a1, a2, a3, a4) _KUNREACH_IMPL(msg, expr, (uint64_t)(a1), (uint64_t)(a2), (uint64_t)(a3), (uint64_t)(a4))
-#define kunreach_safe(msg, ...) \
-    _KUNREACH_GET_MACRO(__VA_ARGS__, _KUNREACH_4, _KUNREACH_3, _KUNREACH_2, _KUNREACH_1, _KUNREACH_0)(msg, __VA_ARGS__)
+#define _KUNREACH_0(code, msg, expr)                 _KUNREACH_IMPL(code, msg, expr, 0, 0, 0, 0)
+#define _KUNREACH_1(code, msg, expr, a1)             _KUNREACH_IMPL(code, msg, expr, (uintptr_t)(a1), 0, 0, 0)
+#define _KUNREACH_2(code, msg, expr, a1, a2)         _KUNREACH_IMPL(code, msg, expr, (uintptr_t)(a1), (uintptr_t)(a2), 0, 0)
+#define _KUNREACH_3(code, msg, expr, a1, a2, a3)     _KUNREACH_IMPL(code, msg, expr, (uintptr_t)(a1), (uintptr_t)(a2), (uintptr_t)(a3), 0)
+#define _KUNREACH_4(code, msg, expr, a1, a2, a3, a4) _KUNREACH_IMPL(code, msg, expr, (uintptr_t)(a1), (uintptr_t)(a2), (uintptr_t)(a3), (uintptr_t)(a4))
+#define kassert(code, msg, ...) _KUNREACH_GET_MACRO(__VA_ARGS__, _KUNREACH_4, _KUNREACH_3, _KUNREACH_2, _KUNREACH_1, _KUNREACH_0)(code, msg, __VA_ARGS__)
+#define kunreach_safe(code, msg, ...) \
+    do { \
+        kassert((code), msg, 1, ##__VA_ARGS__); \
+        unreach(); \
+    } while (0)
 #define kguard_if(msg, cond, ...) \
     if (unlikely(cond)) \
-        for (int _kguard_once = ({ kunreach_safe(msg, 1 /* state.system_flags & KERNEL_GUARD */, ##__VA_ARGS__); 1; }); \
+        for (int _kguard_once = ({ kassert(KGUARD_DETECT, msg, state.system_flags & KERNEL_GUARD, ##__VA_ARGS__); 1; }); \
              _kguard_once; \
              _kguard_once = 0)
+
 __attribute__((noreturn, used)) void __stack_chk_fail(void);
 #ifdef DEBUG_MODE
 __attribute__((used)) void debug_print_thread(thread_t* th);
@@ -372,13 +374,6 @@ __attribute__((used)) void debug_print_stack_trace(uint64_t max_frames);
 __attribute__((noreturn, used)) void debug_stop_kernel();
 __attribute__((used)) void debug_dump_process_memory(process_t* proc, uint64_t start_vaddr, uint64_t size);
 #endif
-
-
-// ------------------------
-//         Other
-// ------------------------
-
-void reset_state();
 
 
 // ------------------------

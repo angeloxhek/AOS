@@ -35,7 +35,7 @@ void kclear() {
     hal_irq_restore(irq_state);
 }
 
-void kprint_scroll(void) {
+static void kprint_scroll(void) {
     if (!(state.system_flags & CAN_PRINT)) return;
     
     uint64_t vaddr = video->framebuffer_addr_virt;
@@ -99,7 +99,7 @@ void kprint_char(char c, uint32_t color) {
     }
 }
 
-void _kprint(const char* str) {
+static void _kprint(const char* str) {
 	if (unlikely(!str)) return;
 	serial_print(str);
     if (!(state.system_flags & CAN_PRINT)) return;
@@ -120,7 +120,7 @@ void kprint(const char* str) {
     hal_irq_restore(irq_state);
 }
 
-void _kprint_error(const char* str) {
+static void _kprint_error(const char* str) {
 	if (unlikely(!str)) return;
 	serial_print(str);
     if (!(state.system_flags & CAN_PRINT)) return;
@@ -209,7 +209,7 @@ uint64_t octal_to_int(const char* str) {
 //          Debug
 // -------------------------
 
-__attribute__((noreturn)) void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4) {
+__attribute__((noreturn)) void kernel_error_ex(uintptr_t code, const char* msg, uintptr_t arg1, uintptr_t arg2, uintptr_t arg3, uintptr_t arg4) {
     hal_disable_interrupts();
 	
 	state.system_flags |= CAN_PRINT;

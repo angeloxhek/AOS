@@ -209,12 +209,6 @@ void schedule() {
 	hal_irq_restore(irq);
 }
 
-void yield(void) {
-    uint64_t irq = hal_irq_save();
-    schedule();
-    hal_irq_restore(irq);
-}
-
 int kill_thread(thread_t* target, int exit_code) {
     if (target->tid == 1) return SYS_RES_NO_PERM;
     uint64_t irq = hal_irq_save();
@@ -307,10 +301,6 @@ uint64_t get_proc_list(apid_t* user_buffer, uint64_t* max_elements) {
 	return count;
 }
 
-uint64_t get_driver_pid_sleep_wrapper(void* arg) {
-    return get_driver_pid(*(driver_type_t*)arg);
-}
-
 void sleep(uint64_t ms) {
     uint64_t ticks_to_wait = ms / 10;
     if (ticks_to_wait == 0 && ms > 0) ticks_to_wait = 1;
@@ -321,45 +311,6 @@ void sleep(uint64_t ms) {
 
     schedule();
     hal_irq_restore(irq);
-}
-
-int sleep_while_zero(uint64_t (*func)(void*), void* arg, uint64_t timeout_ms, uint64_t* out_result) {
-    uint64_t res = func(arg);
-    if (res != 0) {
-        if (out_result) *out_result = res;
-        return 1;
-    }
-
-    uint64_t start_tick = ticks;
-    uint64_t timeout_ticks = timeout_ms / 10;
-    if (timeout_ticks == 0 && timeout_ms > 0) timeout_ticks = 1;
-
-    int spin_count = 0;
-
-    while (1) {
-        res = func(arg);
-        if (res != 0) break;
-
-        if (spin_count < 1000) {
-            spin_count++;
-            hal_cpu_relax();
-            continue;
-        }
-
-        if (timeout_ms != 0) {
-            uint64_t elapsed = ticks - start_tick; 
-            
-            if (elapsed >= timeout_ticks) {
-                if (out_result) *out_result = 0;
-                return 0;
-            }
-        }
-		
-		yield();
-    }
-
-    if (out_result) *out_result = res;
-    return 1;
 }
 
 void get_time_info(time_info_t* out) {

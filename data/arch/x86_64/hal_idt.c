@@ -102,7 +102,7 @@ void isr_handler(registers_t *r) {
 			__asm__ volatile("mov %%cr2, %0" : "=r" (fault_addr));
 		}
 		kernel_handle_user_exception(r->int_no, r->rip, r->err_code, fault_addr);
-		kunreach_safe("User exception handler returned", 1);
+		kunreach_safe(KGUARD_DETECT, "User exception handler returned");
         
     } else if (r->int_no >= 32 && r->int_no <= 47) {
         

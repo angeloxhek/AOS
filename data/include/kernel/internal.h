@@ -38,7 +38,6 @@ extern boot_disk_t* disk;
 
 extern st_flags_t state;
 
-#define KERNEL_MESSAGES_COUNT 9
 extern const char* const kernel_messages[KERNEL_MESSAGES_COUNT];
 
 extern uint64_t kprng_p;

@@ -47,10 +47,6 @@ void hal_destroy_address_space(struct process_t* proc);
 void hal_map_page_in_space(uint64_t space_root_phys, uint64_t virt, uint64_t phys, uint64_t flags);
 void hal_flush_tlb(void);
 
-void hal_storage_init(uint8_t boot_drive_id);
-int hal_disk_read(uint32_t drive_id, uint64_t lba, uint16_t count, uint8_t* buffer);
-int hal_disk_write(uint32_t drive_id, uint64_t lba, uint16_t count, const uint8_t* buffer);
-
 void hal_init_current_thread(struct thread_t* t);
 void hal_setup_kernel_thread(struct thread_t* t, uint64_t entry_point);
 void hal_setup_user_thread(struct thread_t* t, uint64_t entry_point, uint64_t user_stack, uint64_t arg1, uint64_t arg2);
