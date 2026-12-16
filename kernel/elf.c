@@ -260,7 +260,8 @@ int startup_info_args_copy(startup_info_t* k_info, startup_info_t* child_info, v
 }
 
 startup_info_t* prepare_child_startup_info(process_t* proc, startup_info_t* user_info_ptr) {
-    if (!hal_is_valid_user_pointer(user_info_ptr)) return 0;
+    if (!hal_is_valid_user_pointer(user_info_ptr) ||
+        !hal_is_valid_user_pointer((char*)user_info_ptr + sizeof(startup_info_t) - 1)) return 0;
 
     startup_info_t* k_info = (startup_info_t*)kernel_malloc(sizeof(startup_info_t));
     if (!k_info) return 0;
@@ -335,7 +336,8 @@ int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg
     if (info != NULL) {
         // info->state читается до проверки указателя — не разыменовывать
         // произвольный пользовательский адрес ядра.
-        if (hal_is_valid_user_pointer(info)) {
+        if (hal_is_valid_user_pointer(info) &&
+            hal_is_valid_user_pointer((char*)info + sizeof(startup_info_t) - 1)) {
             initial_state = info->state;
             info_addr = prepare_child_startup_info(res->proc, info);
         } else {
