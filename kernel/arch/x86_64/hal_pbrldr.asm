@@ -148,22 +148,6 @@ LoadFAT32File:
     
     mov eax, [es:di + 0x1C]
     mov [FileSize], eax
-    mov [BytesLeft], eax
-
-    ; Буфер назначения фиксированного размера: читать больше
-    ; размера файла в нём нельзя.
-    cmp eax, 0x1000
-    ja .file_too_big
-
-    movzx ecx, byte [fs:0x7C0D]
-    test ecx, ecx
-    jz .bad_cluster
-    shl ecx, 5
-    ; Один кластер читается в буфер целиком: если он больше самого
-    ; буфера, последняя итерация выйдет за его конец.
-    cmp ecx, 0x1000
-    ja .file_too_big
-    mov [ClusterSize], ecx
 
     mov es, [cs:DestSegment]
     xor bx, bx
@@ -180,28 +164,14 @@ LoadFAT32File:
     add dx, ax
     mov es, dx
 
-    ; Останавливаемся по концу файла, а не по концу цепочки кластеров:
-    ; иначе последний кластер читается целиком и перезаписывает память
-    ; за буфером.
-    mov eax, [BytesLeft]
-    sub eax, [ClusterSize]
-    mov [BytesLeft], eax
-    jle .load_done
-
     call GetNextCluster
     cmp eax, 0x0FFFFFF8
     jb .load
 
-.load_done:
     pop bx
     mov ax, 0x0900
     mov ds, ax
     mov eax, [FileSize]
-    ret
-
-.file_too_big:
-    pop bx
-    xor eax, eax
     ret
 
 .bad_cluster:
@@ -266,6 +236,7 @@ ReadSectors:
 
 .read_error:
     popad
+    stc
     mov eax, 0xFFFFFFFF
     ret
 
@@ -281,8 +252,6 @@ Cluster      dd 0
 FileNamePtr  dw 0
 DestSegment  dw 0
 FileSize     dd 0
-BytesLeft    dd 0
-ClusterSize  dd 0
 InitrdSize   dd 0
 FATStartLBA  dd 0
 DataStartLBA dd 0
