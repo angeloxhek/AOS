@@ -79,10 +79,14 @@ endif
 ifeq ($(wildcard $(AOSLIB_DIR)/Makefile),)
 # SDK не инициализирован: ожидаем готовые артефакты (например, из локальной сборки).
 $(BUILD_DIR)/libs/libaos.a:
-	@test -f "$@" || { echo "error: missing $(AOSLIB_ARCHIVE); initialize sdk/aoslib" >&2; exit 1; }
+	@test -f "$(AOSLIB_ARCHIVE)" || { echo "error: missing $(AOSLIB_ARCHIVE); initialize sdk/aoslib" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIB_ARCHIVE)" "$@"
 
 $(TEMP_DIR)/aos_start.o:
-	@test -f "$@" || { echo "error: missing $(AOSLIB_START); initialize sdk/aoslib" >&2; exit 1; }
+	@test -f "$(AOSLIB_START)" || { echo "error: missing $(AOSLIB_START); initialize sdk/aoslib" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIB_START)" "$@"
 else
 $(AOSLIB_ARCHIVE) $(AOSLIB_START) &: $(AOSLIB_INPUTS)
 	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS      ) ${AOSLIB_DIR}\n"
@@ -99,13 +103,19 @@ endif
 ifeq ($(wildcard $(AOSLIBLIN_DIR)/Makefile),)
 # SDK не инициализирован: ожидаем готовые артефакты (например, из локальной сборки).
 $(BUILD_DIR)/libs/libaoslin.a:
-	@test -f "$@" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
+	@test -f "$(AOSLIBLIN_ARCHIVE)" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIBLIN_ARCHIVE)" "$@"
 
 $(TEMP_DIR)/libaoslin.a:
-	@test -f "$@" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
+	@test -f "$(AOSLIBLIN_ARCHIVE)" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIBLIN_ARCHIVE)" "$@"
 
 $(TEMP_DIR)/libc_start.o:
-	@test -f "$@" || { echo "error: missing $(AOSLIBLIN_START); initialize sdk/aosliblin" >&2; exit 1; }
+	@test -f "$(AOSLIBLIN_START)" || { echo "error: missing $(AOSLIBLIN_START); initialize sdk/aosliblin" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIBLIN_START)" "$@"
 else
 $(AOSLIBLIN_ARCHIVE) $(AOSLIBLIN_START) &: $(AOSLIBLIN_INPUTS)
 	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS      ) ${AOSLIBLIN_DIR}\n"
