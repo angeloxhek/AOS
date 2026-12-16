@@ -76,6 +76,14 @@ ifeq ($(DEBUG), 1)
 	$(Q)$(MKDIR) -p $(DEBUG_DIR)
 endif
 
+ifeq ($(wildcard $(AOSLIB_DIR)/Makefile),)
+# SDK не инициализирован: ожидаем готовые артефакты (например, из локальной сборки).
+$(BUILD_DIR)/libs/libaos.a:
+	@test -f "$@" || { echo "error: missing $(AOSLIB_ARCHIVE); initialize sdk/aoslib" >&2; exit 1; }
+
+$(TEMP_DIR)/aos_start.o:
+	@test -f "$@" || { echo "error: missing $(AOSLIB_START); initialize sdk/aoslib" >&2; exit 1; }
+else
 $(AOSLIB_ARCHIVE) $(AOSLIB_START) &: $(AOSLIB_INPUTS)
 	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS      ) ${AOSLIB_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(AOSLIB_DIR)" $(MAKE_FLAGS) all
@@ -86,7 +94,19 @@ $(BUILD_DIR)/libs/libaos.a: $(AOSLIB_ARCHIVE) | prepare
 
 $(TEMP_DIR)/aos_start.o: $(AOSLIB_START) | prepare
 	$(Q)$(CP) "$<" "$@"
+endif
 
+ifeq ($(wildcard $(AOSLIBLIN_DIR)/Makefile),)
+# SDK не инициализирован: ожидаем готовые артефакты (например, из локальной сборки).
+$(BUILD_DIR)/libs/libaoslin.a:
+	@test -f "$@" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
+
+$(TEMP_DIR)/libaoslin.a:
+	@test -f "$@" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
+
+$(TEMP_DIR)/libc_start.o:
+	@test -f "$@" || { echo "error: missing $(AOSLIBLIN_START); initialize sdk/aosliblin" >&2; exit 1; }
+else
 $(AOSLIBLIN_ARCHIVE) $(AOSLIBLIN_START) &: $(AOSLIBLIN_INPUTS)
 	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS      ) ${AOSLIBLIN_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(AOSLIBLIN_DIR)" $(MAKE_FLAGS) all
@@ -100,6 +120,7 @@ $(TEMP_DIR)/libaoslin.a: $(AOSLIBLIN_ARCHIVE) | prepare
 
 $(TEMP_DIR)/libc_start.o: $(AOSLIBLIN_START) | prepare
 	$(Q)$(CP) "$<" "$@"
+endif
 
 libs: $(BUILD_DIR)/libs/libaos.a $(BUILD_DIR)/libs/libaoslin.a \
       $(TEMP_DIR)/aos_start.o $(TEMP_DIR)/libc_start.o $(TEMP_DIR)/libaoslin.a | prepare
@@ -112,9 +133,26 @@ $(DISK_DIR)/AOSLDR.BIN: $(KERNEL_DIR)/include.mk | prepare
 	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${KERNEL_BUILD_DIR}/* ${GREEN}->${NC} ${DISK_DIR}/\n"
 	$(Q)$(CP) -r $(KERNEL_BUILD_DIR)/* $(DISK_DIR)/
 	
-include $(ROOT_DIR)/initdrivers/make.mk
-include $(ROOT_DIR)/drivers/make.mk
-	
+initdrivers: $(INITDRIVERS_SRC_DIR)/include.mk | prepare
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS      ) ${INITDRIVERS_SRC_DIR}\\n"
+	$(Q)$(MAKE) -s -C "$(INITDRIVERS_SRC_DIR)" $(MAKE_FLAGS) all
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${INITDRIVERS_SRC_DIR}/build/$(ARCH)/volume/INITRD.TAR ${GREEN}->${NC} ${DISK_DIR}/\\n"
+	$(Q)$(CP) -r "$(INITDRIVERS_SRC_DIR)/build/$(ARCH)/volume/INITRD.TAR" "$(DISK_DIR)/"
+ifeq ($(DEBUG), 1)
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${INITDRIVERS_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\\n"
+	$(Q)$(CP) -r "$(INITDRIVERS_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
+endif
+
+drivers: $(DRIVERS_SRC_DIR)/include.mk | prepare
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS      ) ${DRIVERS_SRC_DIR}\\n"
+	$(Q)$(MAKE) -s -C "$(DRIVERS_SRC_DIR)" $(MAKE_FLAGS) all
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${DRIVERS_SRC_DIR}/build/$(ARCH)/volume/drivers ${GREEN}->${NC} ${DRIVERS_DIR}/\\n"
+	$(Q)$(CP) -r "$(DRIVERS_SRC_DIR)/build/$(ARCH)/volume/drivers/." "$(DRIVERS_DIR)/"
+ifeq ($(DEBUG), 1)
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${DRIVERS_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\\n"
+	$(Q)$(CP) -r "$(DRIVERS_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
+endif
+
 configs: $(CONFIG_STAMP) $(ASSETS_STAMP) | prepare
 
 $(CONFIG_STAMP): $(CONFIG_INPUTS) | prepare
@@ -129,16 +167,14 @@ $(ASSETS_STAMP): $(ASSETS_INPUTS) | prepare
 	$(Q)$(CP) -r "$(ASSETS_SRC_DIR)" "$(DISK_DIR)/"
 	$(Q)$(TOUCH) "$@"
 
-userspace: $(BIN_DIR)/desktop.elf $(BIN_DIR)/aex.elf | prepare
-
-$(BIN_DIR)/%.elf: $(TEMP_DIR)/aos_start.o $(TEMP_DIR)/%.o $(BUILD_DIR)/libs/libaos.a | prepare
-	$(ECHO) "${YELLOW}[   LD    ]${NC} (AOS      ) $@\n"
-	$(Q)$(LD) $(LDFLAGS) -T $(USER_LDSCRIPT) $^ -o $(TEMP_DIR)/$*.elf
-	$(ECHO) "${PURPLE}[ OBJCOPY ]${NC} (AOS      ) $@\n"
-	$(Q)$(OBJCOPY) --strip-debug $(TEMP_DIR)/$*.elf $@
+userspace: $(USERSPACE_SRC_DIR)/include.mk | prepare
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS      ) ${USERSPACE_SRC_DIR}\n"
+	$(Q)$(MAKE) -s -C "$(USERSPACE_SRC_DIR)" $(MAKE_FLAGS) all
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${USERSPACE_SRC_DIR}/build/$(ARCH)/volume/bin ${GREEN}->${NC} ${BIN_DIR}/\n"
+	$(Q)$(CP) -r "$(USERSPACE_SRC_DIR)/build/$(ARCH)/volume/bin/." "$(BIN_DIR)/"
 ifeq ($(DEBUG), 1)
-	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${TEMP_DIR}/$*.elf ${GREEN}->${NC} ${DEBUG_DIR}/$*.elf\n"
-	$(Q)$(CP) -r $(TEMP_DIR)/$*.elf $(DEBUG_DIR)
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${USERSPACE_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
+	$(Q)$(CP) -r "$(USERSPACE_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
 endif
 	
 userlinux: $(LINUX_DIR)/tree | prepare
@@ -152,10 +188,6 @@ $(LINUX_DIR)/tree: | prepare
 	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS      ) ${CURDIR}/userlinux/tree/tree ${GREEN}->${NC} ${DISK_DIR}/tree_linux\n"
 	$(Q)$(CP) $(ROOT_DIR)/userlinux/tree/tree $(DISK_DIR)/tree_linux
 
-$(TEMP_DIR)/%.o: $(USERSPACE_SRC_DIR)/%.c | prepare
-	$(ECHO) "${CYAN}[   CC    ]${NC} (AOS      ) $<\n"
-	$(Q)$(CC) $(USR_CFLAGS) -c $< -o $@
-	
 clean:
 	$(ECHO) "${DRED}[   RM    ]${NC} (AOS      ) ${TEMP_DIR}\n"
 	$(Q)$(RM) -rf "$(TEMP_DIR)"
@@ -164,8 +196,19 @@ clean:
 	$(ECHO) "${DRED}[   RM    ]${NC} (AOS      ) ${DEBUG_DIR}\n"
 	$(Q)$(RM) -rf "$(DEBUG_DIR)"
 	$(Q)$(MAKE) -s -C "$(KERNEL_DIR)" $(MAKE_FLAGS) clean
+ifeq ($(wildcard $(AOSLIB_DIR)/Makefile),)
+	$(ECHO) "${YELLOW}[  SKIP  ]${NC} (AOS      ) ${AOSLIB_DIR} (not initialized)\n"
+else
 	$(Q)$(MAKE) -s -C "$(AOSLIB_DIR)" $(MAKE_FLAGS) clean
+endif
+ifeq ($(wildcard $(AOSLIBLIN_DIR)/Makefile),)
+	$(ECHO) "${YELLOW}[  SKIP  ]${NC} (AOS      ) ${AOSLIBLIN_DIR} (not initialized)\n"
+else
 	$(Q)$(MAKE) -s -C "$(AOSLIBLIN_DIR)" $(MAKE_FLAGS) clean
+endif
+	$(Q)$(MAKE) -s -C "$(INITDRIVERS_SRC_DIR)" $(MAKE_FLAGS) clean
+	$(Q)$(MAKE) -s -C "$(DRIVERS_SRC_DIR)" $(MAKE_FLAGS) clean
+	$(Q)$(MAKE) -s -C "$(USERSPACE_SRC_DIR)" $(MAKE_FLAGS) clean
 	$(ECHO) "${DRED}[   RM    ]${NC} (AOS      ) ${INCLUDE_CONFIG_SUBMAKES}\n"
 	$(Q)$(RM) -rf $(INCLUDE_CONFIG_SUBMAKES)
 	$(ECHO) "${DRED}[   RM    ]${NC} (AOS      ) ${ARCH_INCLUDE_GLOBAL}\n"
