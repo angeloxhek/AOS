@@ -50,7 +50,7 @@ $(DISK_DIR)/AOSLDR.BIN: $(KERNEL_OBJS) $(KERNEL_LDSCRIPT) | prepare
 	$(Q)$(LD) $(LDFLAGS) --no-warn-rwx-segments -T $(KERNEL_LDSCRIPT) -Map $(TEMP_DIR)/aosldr.map -o $(TEMP_DIR)/aosldr_tmp.elf $(KERNEL_OBJS)
 ifeq ($(DEBUG), 1)
 	$(ECHO) "${CYAN}[ GENSYMS ]${NC} (AOSLDR   ) Generating symbol table... ${TEMP_DIR}/aosldr.elf\n"
-	$(Q)python3 scripts/gensyms.py $(TEMP_DIR)/aosldr_tmp.elf $(TEMP_DIR)/ksyms.c "$(CROSS_COMPILE)"
+	$(Q)$(PYTHON) $(KERNEL_DIR)/scripts/gensyms.py $(TEMP_DIR)/aosldr_tmp.elf $(TEMP_DIR)/ksyms.c "$(CROSS_COMPILE)"
 	$(Q)$(CC) $(KERNEL_CFLAGS) -c $(TEMP_DIR)/ksyms.c -o $(TEMP_DIR)/ksyms.o
 	$(ECHO) "${YELLOW}[   LD    ]${NC} (AOSLDR   ) (Pass 2)\n"
 	$(Q)$(LD) $(LDFLAGS) --no-warn-rwx-segments -T $(KERNEL_LDSCRIPT) -Map $(TEMP_DIR)/aosldr.map -o $(TEMP_DIR)/aosldr.elf $(KERNEL_OBJS) $(TEMP_DIR)/ksyms.o

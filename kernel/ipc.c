@@ -66,6 +66,11 @@ int64_t ipc_forward(apid_t dest_pid, message_t* user_msg) {
 }
 
 int64_t ipc_requeue(message_t* user_msg) {
+	kassert(KGUARD_DETECT, "IPC without thread/owner",
+			!current_thread || !current_thread->owner,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			(uint64_t)user_msg);
     return ipc_forward(current_thread->owner->id, user_msg);
 }
 
@@ -73,6 +78,12 @@ static uint64_t id = 1;
 static spinlock_t idsp;
 
 int64_t ipc_send(apid_t dest_pid, message_t* user_msg) {
+	kassert(KGUARD_DETECT, "IPC without thread/owner",
+			!current_thread || !current_thread->owner,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			dest_pid,
+			(uint64_t)user_msg);
 	if (!user_msg) return SYS_RES_INVALID;
 	spinlock_acquire(&idsp);
     user_msg->sender_pid = current_thread->owner->id;
@@ -84,6 +95,12 @@ int64_t ipc_send(apid_t dest_pid, message_t* user_msg) {
 }
 
 int64_t ipc_reply(message_t* in_msg, message_t* out_msg) {
+	kassert(KGUARD_DETECT, "IPC without thread/owner",
+			!current_thread || !current_thread->owner,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			(uint64_t)in_msg,
+			(uint64_t)out_msg);
 	if (!in_msg || !out_msg) return SYS_RES_INVALID;
     out_msg->sender_pid = current_thread->owner->id;
 	out_msg->id = in_msg->id;
@@ -94,6 +111,11 @@ int64_t ipc_reply(message_t* in_msg, message_t* out_msg) {
 }
 
 static int __ipc_pop_msg(message_t* out_msg) {
+	kassert(KGUARD_DETECT, "IPC without thread/owner",
+			!current_thread || !current_thread->owner,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			(uint64_t)out_msg);
     if (!current_thread->owner->msg_queue_head) return -1;
     msg_node_t* node = current_thread->owner->msg_queue_head;
     current_thread->owner->msg_queue_head = node->next;
@@ -125,13 +147,9 @@ int64_t ipc_try_receive(message_t* out_msg) {
 int64_t ipc_receive(message_t* out_msg) {
     while (1) {
         uint64_t irq = hal_irq_save();
-        // Флаг и состояние «ждём сообщение» выставляются ДО попытки
-        // забрать сообщение: иначе отправитель, пришедший между проверкой
-        // очереди и блокировкой, не заметит спящего потока и сообщение
-        // останется в очереди без будильки.
         current_thread->waiting_for_msg = 1;
         current_thread->state = THREAD_BLOCKED;
-        if (!__ipc_pop_msg(out_msg)) {
+        if (__ipc_pop_msg(out_msg) != 0) {
             schedule();
             hal_irq_restore(irq);
             continue;

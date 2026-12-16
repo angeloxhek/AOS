@@ -16,7 +16,6 @@ BUILD_DIR = $(ABUILD_DIR)/$(ARCH)
 LIBS_DIR = $(BUILD_DIR)/libs
 TEMP_DIR = $(ROOT_DIR)/temp
 DISK_DIR = $(BUILD_DIR)/volume
-DEBUG_DIR = $(ROOT_DIR)/debug
 
 RESOURCE_DIR := $(ROOT_DIR)/resources
 CONFIG_SRC_DIR := $(RESOURCE_DIR)/configs
@@ -72,10 +71,6 @@ prepare: $(ARCH_INCLUDE_GLOBAL)
 	$(Q)$(MKDIR) -p $(BIN_DIR)
 	$(ECHO) "${RED}[  MKDIR  ]${NC} (AOS      ) ${LINUX_DIR}\n"
 	$(Q)$(MKDIR) -p $(LINUX_DIR)
-ifeq ($(DEBUG), 1)
-	$(ECHO) "${RED}[  MKDIR  ]${NC} (AOS      ) ${DEBUG_DIR}\n"
-	$(Q)$(MKDIR) -p $(DEBUG_DIR)
-endif
 
 ifeq ($(wildcard $(AOSLIB_DIR)/Makefile),)
 # SDK не инициализирован: ожидаем готовые артефакты (например, из локальной сборки).
@@ -204,8 +199,6 @@ clean:
 	$(Q)$(RM) -rf "$(TEMP_DIR)"
 	$(ECHO) "${DRED}[   RM    ]${NC} (AOS      ) ${ABUILD_DIR}\n"
 	$(Q)$(RM) -rf "$(ABUILD_DIR)"
-	$(ECHO) "${DRED}[   RM    ]${NC} (AOS      ) ${DEBUG_DIR}\n"
-	$(Q)$(RM) -rf "$(DEBUG_DIR)"
 	$(Q)$(MAKE) -s -C "$(KERNEL_DIR)" $(MAKE_FLAGS) clean
 ifeq ($(wildcard $(AOSLIB_DIR)/Makefile),)
 	$(ECHO) "${YELLOW}[  SKIP  ]${NC} (AOS      ) ${AOSLIB_DIR} (not initialized)\n"

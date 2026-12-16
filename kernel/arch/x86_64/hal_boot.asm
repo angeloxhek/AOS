@@ -235,8 +235,6 @@ init_vbe:
 
     mov ax, [di + 14] ; Offset
     mov bx, [di + 16] ; Segment
-    test bx, bx
-    jz .vbe_fail
     mov fs, bx
     mov si, ax
 

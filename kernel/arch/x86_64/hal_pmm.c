@@ -1,14 +1,5 @@
 #include <arch/hal_arch.h>
 
-extern uint64_t pmm_alloc_block(void);
-extern void pmm_free_block(uint64_t p_addr);
-extern void* temp_map(uint64_t phys);
-extern void temp_unmap(void* virt);
-extern void* kernel_memcpy(void* dest, const void* src, size_t n);
-extern void* kernel_memset(void* ptr, int value, size_t n);
-extern void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
-extern thread_t* current_thread;
-
 #define GET_PHYS_ADDR(entry) ((entry) & 0x000FFFFFFFFFF000)
 
 static void copy_data_page(uint64_t src_phys, uint64_t dst_phys) {
@@ -26,9 +17,6 @@ static void copy_table_recursive(uint64_t* src_table, uint64_t* dst_table, int l
         uint64_t flags = src_table[i] & (0xFFFULL | (1ULL << 63));
 
         if (level == 2 && (src_table[i] & (1ULL << 7))) {
-            // 1 ГБ-страница не может быть разобрана как таблица страниц;
-            // копирование такой страницы требует выделения 1 ГБ непрерывной
-            // памяти, поэтому оставляем запись не заданной.
             continue;
         }
 
@@ -36,12 +24,10 @@ static void copy_table_recursive(uint64_t* src_table, uint64_t* dst_table, int l
             uint64_t phys_next = pmm_alloc_block();
             if (unlikely(!phys_next)) {
 				kernel_error_ex(0x5, "PMM OOM copying page table", level, i, 0, 0);
-				continue;
+				unreach();
 			}
             uint64_t* src_next = (uint64_t*)temp_map(GET_PHYS_ADDR(src_table[i]));
             uint64_t* dst_next = (uint64_t*)temp_map(phys_next);
-            // Новая таблица должна начинаться с нулей: PMM возвращает
-            // память с произвольным содержимым.
             kernel_memset(dst_next, 0, 4096);
             dst_table[i] = phys_next | flags;
             
@@ -58,7 +44,7 @@ static void copy_table_recursive(uint64_t* src_table, uint64_t* dst_table, int l
                 uint64_t dst_data_phys = pmm_alloc_block();
 				if (unlikely(!dst_data_phys)) {
 					kernel_error_ex(0x5, "PMM OOM copying data page", src_data_phys, 0, 0, 0);
-					continue;
+					unreach();
 				}
                 dst_table[i] = dst_data_phys | flags;
                 copy_data_page(src_data_phys, dst_data_phys);
@@ -77,6 +63,7 @@ void hal_copy_address_space(uint64_t* src_pml4_phys, uint64_t* dst_pml4_phys) {
         uint64_t pdpt_phys = pmm_alloc_block();
 		if (unlikely(!pdpt_phys)) {
 			kernel_error_ex(0x5, "PMM OOM copying PDPT", i, 0, 0, 0);
+			unreach();
 		}
         uint64_t flags = src_pml4_virt[i] & 0xFFF;
         dst_pml4_virt[i] = pdpt_phys | flags;
@@ -128,7 +115,6 @@ static void destroy_pdpt(uint64_t pdpt_phys) {
     for (int i = 0; i < 512; i++) {
         if (pdpt_virt[i] & 0x1) {
             if (pdpt_virt[i] & (1ULL << 7)) {
-                // 1 ГБ-страница: освобождаем саму страницу, а не её содержимое.
                 pmm_free_block(GET_PHYS_ADDR(pdpt_virt[i]));
             } else {
                 destroy_pd(GET_PHYS_ADDR(pdpt_virt[i]));
@@ -152,9 +138,6 @@ void hal_destroy_address_space(process_t* proc) {
     
     proc->heap_limit = 0;
 
-    // Если мы разрушаем AS текущего потока, сначала переключаемся на
-    // kernel PML4, иначе освобождение текущего PML4 оставит CR3 указывать
-    // на освобождённую память.
     if (current_thread && current_thread->owner == proc) {
         hal_set_current_address_space(PHYS_PML4);
     }
@@ -162,9 +145,9 @@ void hal_destroy_address_space(process_t* proc) {
 }
 
 uint64_t hal_get_total_ram(boot_info_t* boot_info) {
-    if (unlikely(boot_info->mmap.desc_size == 0)) {
-        kernel_error_ex(0x8, "Invalid mmap desc_size == 0", 0, 0, 0, 0);
-    }
+	kassert(BOOT_INFO_INVALID,
+			"Invalid mmap desc_size == 0 or map_addr is NULL",
+			(boot_info->mmap.desc_size == 0 || !boot_info->mmap.map_addr));
 
     uint8_t* mmap_buffer = (uint8_t*)boot_info->mmap.map_addr;
     uint64_t mmap_end = (uint64_t)mmap_buffer + boot_info->mmap.map_size;
@@ -192,6 +175,9 @@ uint64_t hal_get_pmm_bitmap_addr(void) {
 }
 
 void hal_pmm_init_regions(boot_info_t* boot_info) {
+	kassert(BOOT_INFO_INVALID,
+			"Invalid mmap desc_size == 0 or map_addr is NULL",
+			(boot_info->mmap.desc_size == 0 || !boot_info->mmap.map_addr));
     kernel_memset(bitmap, 0xFF, bitmap_size);
     used_blocks = max_blocks;
 

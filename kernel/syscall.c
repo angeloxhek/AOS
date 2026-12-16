@@ -20,6 +20,12 @@ int copy_string_from_user(const char* user_src, char* kernel_dest, int max_len) 
 }
 
 void generic_syscall_handler(syscall_args_t* args) {
+	kassert(KGUARD_DETECT, "Syscall without args/thread/owner",
+			!args || !current_thread || !current_thread->owner,
+			args,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			args ? args->syscall_nr : 0);
     uint64_t syscall_nr = args->syscall_nr;
     switch (syscall_nr) {
         case SYS_PRINT: {
@@ -497,9 +503,6 @@ void generic_syscall_handler(syscall_args_t* args) {
             
             hal_destroy_address_space(proc);
 
-            // hal_destroy_address_space() освобождает и сам PML4 процесса,
-            // поэтому перед повторной сборкой адресного пространства
-            // выдаём новый корневой таблицу.
             proc->page_directory = hal_create_address_space();
             if (!proc->page_directory) {
                 kill_thread(current_thread, -1);

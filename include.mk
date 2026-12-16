@@ -14,6 +14,7 @@ MKDIR ?= mkdir
 RM ?= rm
 TAR ?= tar
 TOUCH ?= touch
+PYTHON ?= python3
 
 USER_LDSCRIPT := $(ROOT_DIR)/linker/userspace.ld
 
