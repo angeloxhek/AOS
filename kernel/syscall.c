@@ -467,7 +467,17 @@ void generic_syscall_handler(syscall_args_t* args) {
             
             process_t* proc = current_thread->owner;
             
-            hal_destroy_address_space(proc); 
+            hal_destroy_address_space(proc);
+
+            // hal_destroy_address_space() освобождает и сам PML4 процесса,
+            // поэтому перед повторной сборкой адресного пространства
+            // выдаём новый корневой таблицу.
+            proc->page_directory = hal_create_address_space();
+            if (!proc->page_directory) {
+                kill_thread(current_thread, -1);
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
             
             elf_load_result_t elf;
             load_elf_raw_proc(proc, k_data, kargs.size, &elf);

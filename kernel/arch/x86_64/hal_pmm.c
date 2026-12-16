@@ -5,6 +5,7 @@ extern void pmm_free_block(uint64_t p_addr);
 extern void* temp_map(uint64_t phys);
 extern void temp_unmap(void* virt);
 extern void* kernel_memcpy(void* dest, const void* src, size_t n);
+extern void* kernel_memset(void* ptr, int value, size_t n);
 extern void kernel_error_ex(uint64_t code, const char* msg, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4);
 extern thread_t* current_thread;
 
@@ -22,17 +23,27 @@ static void copy_table_recursive(uint64_t* src_table, uint64_t* dst_table, int l
     for (int i = 0; i < 512; i++) {
         if (!(src_table[i] & 0x1)) continue;
 
-        uint64_t flags = src_table[i] & 0xFFF;
+        uint64_t flags = src_table[i] & (0xFFFULL | (1ULL << 63));
+
+        if (level == 2 && (src_table[i] & (1ULL << 7))) {
+            // 1 ГБ-страница не может быть разобрана как таблица страниц;
+            // копирование такой страницы требует выделения 1 ГБ непрерывной
+            // памяти, поэтому оставляем запись не заданной.
+            continue;
+        }
 
         if (level > 0) {
             uint64_t phys_next = pmm_alloc_block();
             if (unlikely(!phys_next)) {
 				kernel_error_ex(0x5, "PMM OOM copying page table", level, i, 0, 0);
+				continue;
 			}
-            dst_table[i] = phys_next | flags;
-
             uint64_t* src_next = (uint64_t*)temp_map(GET_PHYS_ADDR(src_table[i]));
             uint64_t* dst_next = (uint64_t*)temp_map(phys_next);
+            // Новая таблица должна начинаться с нулей: PMM возвращает
+            // память с произвольным содержимым.
+            kernel_memset(dst_next, 0, 4096);
+            dst_table[i] = phys_next | flags;
             
             copy_table_recursive(src_next, dst_next, level - 1, dst_pml4);
             
@@ -47,6 +58,7 @@ static void copy_table_recursive(uint64_t* src_table, uint64_t* dst_table, int l
                 uint64_t dst_data_phys = pmm_alloc_block();
 				if (unlikely(!dst_data_phys)) {
 					kernel_error_ex(0x5, "PMM OOM copying data page", src_data_phys, 0, 0, 0);
+					continue;
 				}
                 dst_table[i] = dst_data_phys | flags;
                 copy_data_page(src_data_phys, dst_data_phys);
@@ -115,7 +127,12 @@ static void destroy_pdpt(uint64_t pdpt_phys) {
     uint64_t* pdpt_virt = (uint64_t*)temp_map(pdpt_phys);
     for (int i = 0; i < 512; i++) {
         if (pdpt_virt[i] & 0x1) {
-            destroy_pd(GET_PHYS_ADDR(pdpt_virt[i]));
+            if (pdpt_virt[i] & (1ULL << 7)) {
+                // 1 ГБ-страница: освобождаем саму страницу, а не её содержимое.
+                pmm_free_block(GET_PHYS_ADDR(pdpt_virt[i]));
+            } else {
+                destroy_pd(GET_PHYS_ADDR(pdpt_virt[i]));
+            }
         }
     }
     temp_unmap(pdpt_virt);
@@ -134,10 +151,14 @@ void hal_destroy_address_space(process_t* proc) {
     temp_unmap(pml4_virt);
     
     proc->heap_limit = 0;
-    
+
+    // Если мы разрушаем AS текущего потока, сначала переключаемся на
+    // kernel PML4, иначе освобождение текущего PML4 оставит CR3 указывать
+    // на освобождённую память.
     if (current_thread && current_thread->owner == proc) {
-        asm volatile("mov %0, %%cr3" : : "r"(proc->page_directory));
+        hal_set_current_address_space(PHYS_PML4);
     }
+    pmm_free_block(proc->page_directory);
 }
 
 uint64_t hal_get_total_ram(boot_info_t* boot_info) {

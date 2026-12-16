@@ -141,6 +141,10 @@ static uint64_t get_or_alloc_table(uint64_t parent_phys, int index, int flags) {
     uint64_t* parent_virt = (uint64_t*)temp_map(parent_phys);
     if (!(parent_virt[index] & 0x1)) {
         uint64_t new_table_phys = pmm_alloc_block();
+        if (!new_table_phys) {
+            temp_unmap(parent_virt);
+            return 0;
+        }
         parent_virt[index] = new_table_phys | flags | 0x3; // PRESENT | WRITE
         uint64_t* new_table_virt = (uint64_t*)temp_map(new_table_phys);
         kernel_memset(new_table_virt, 0, 4096);
@@ -159,11 +163,15 @@ void hal_map_page_in_space(uint64_t space_root_phys, uint64_t virt, uint64_t phy
 
     int table_flags = 0x7;
     uint64_t pdp_phys = get_or_alloc_table(space_root_phys, pml4_idx, table_flags);
+    if (!pdp_phys) return;
     uint64_t pd_phys  = get_or_alloc_table(pdp_phys, pdp_idx, table_flags);
+    if (!pd_phys) return;
     uint64_t pt_phys  = get_or_alloc_table(pd_phys, pd_idx, table_flags);
+    if (!pt_phys) return;
 
     uint64_t* pt_virt = (uint64_t*)temp_map(pt_phys);
     pt_virt[pt_idx] = (phys & PAGE_MASK) | flags;
+    invlpg(virt);
     temp_unmap(pt_virt);
 }
 
