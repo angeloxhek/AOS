@@ -88,7 +88,9 @@ fs_instance_t ipcfs_mount(block_dev_t* dev, fs_context_t context) {
     void* shm_data;
     uint64_t shm_id = shm_alloc(sizeof(block_dev_t), &shm_data);
     if (!shm_id) {
-        free(inst);
+        // inst уже вставлен в inst_head: снимаем его, иначе узел
+        // останется в списке с освобождённой памятью.
+        remove_inst(inst);
         return 0;
     }
     
@@ -104,7 +106,7 @@ fs_instance_t ipcfs_mount(block_dev_t* dev, fs_context_t context) {
     
     int64_t tx_id = ipc_send(inst->context.driver_pid, &req);
     if (tx_id < 0) {
-        free(inst);
+        remove_inst(inst);
         shm_free(shm_id);
         return 0;
     }
@@ -117,7 +119,7 @@ fs_instance_t ipcfs_mount(block_dev_t* dev, fs_context_t context) {
         return (fs_instance_t)inst;
     }
     
-    free(inst);
+    remove_inst(inst);
     return 0;
 }
 

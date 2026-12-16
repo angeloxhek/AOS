@@ -96,6 +96,7 @@ syswindow_t* find_window_at(int x, int y) {
 void bring_to_front(syswindow_t* win);
 
 syswindow_t* create_window(apid_t owner_pid, int x, int y, int w, int h, uint64_t shm_id, uint32_t flags) {
+    if (w <= 0 || h <= 0) return 0;
     syswindow_t* win = (syswindow_t*)malloc(sizeof(syswindow_t));
     if (!win) return 0;
     
@@ -117,6 +118,14 @@ syswindow_t* create_window(apid_t owner_pid, int x, int y, int w, int h, uint64_
     
     uint8_t* shm_ptr = (uint8_t*)shm_map(shm_id);
 	uint64_t frame_size = (uint64_t)w * h * 4;
+
+    // Без проверки shm_map()/размера win->pixels укажет за концом
+    // отображённой области, и agfx_init() начнёт рисовать в чужую память.
+    if (!shm_ptr || shm_get_size(shm_id) < frame_size) {
+        if (shm_ptr) shm_free(shm_id);
+        free(win);
+        return 0;
+    }
 
 	win->pixels = (uint32_t*)(shm_ptr + frame_size);
 	agfx_init(&win->surface, win->pixels, w, h, w * 4);
@@ -518,6 +527,15 @@ int driver_main(void* reserved1, void* reserved2) {
                 }
 				else if (msg.subtype == MSG_SUBTYPE_QUERY && msg.param1 == WND_CMD_GET_THEME) {
                     uint64_t shm_id = *(uint64_t*)(msg.data);
+                    if (shm_id == 0 || shm_get_size(shm_id) < sizeof(agfx_ui_theme_t)) {
+                        message_t resp;
+                        memset(&resp, 0, sizeof(message_t));
+                        resp.type = MSG_TYPE_WND;
+                        resp.subtype = MSG_SUBTYPE_RESPONSE;
+                        resp.param1 = -1;
+                        ipc_reply(&msg, &resp);
+                        break;
+                    }
                     void* buf = shm_map(shm_id);
                     
                     message_t resp;

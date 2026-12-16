@@ -253,17 +253,18 @@ int procfs_write(fs_instance_t fs, fs_file_handle_t f, const void* buf, uint64_t
 
 int procfs_readdir(fs_instance_t fs, fs_file_handle_t dir_handle, uint64_t* offset, fs_dirent_t* out_array, int max_entries) {
     UNUSED(fs); procfs_handle_t* h = (procfs_handle_t*)dir_handle;
+    if (!h || !offset || !out_array || max_entries <= 0) return 0;
     if (*offset == (uint64_t)-1) return 0;
     int count = 0;
 
     // 1. Чтение корня
     if (h->entry == NULL) {
-        while (count < max_entries && root_dir_template[*offset].name != NULL) {
+        while (count < max_entries && *offset < 512 && root_dir_template[*offset].name != NULL) {
             strcpy(out_array[count].name, root_dir_template[*offset].name);
             out_array[count].type = VFS_FILE_TYPE_DIR; out_array[count].size = 0;
             count++; (*offset)++;
         }
-        if (root_dir_template[*offset].name == NULL) *offset = (uint64_t)-1;
+        if (*offset >= 512 || root_dir_template[*offset].name == NULL) *offset = (uint64_t)-1;
         return count;
     }
 
@@ -291,6 +292,7 @@ int procfs_readdir(fs_instance_t fs, fs_file_handle_t dir_handle, uint64_t* offs
     // 3. Чтение статических шаблонов (внутри папки процесса, потока или fd)
     proc_entry_t* template = h->entry->children;
     if (template) {
+        if (*offset >= 512) { *offset = (uint64_t)-1; return 0; }
         while (count < max_entries && template[*offset].name != NULL) {
             strcpy(out_array[count].name, template[*offset].name);
             

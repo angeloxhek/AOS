@@ -128,9 +128,14 @@ vfs_proc_ctx_t* get_or_create_proc_ctx(apid_t pid) {
         curr = curr->next;
     }
     curr = calloc(1, sizeof(vfs_proc_ctx_t));
+    if (!curr) return 0;
     curr->pid = pid;
     curr->fd_capacity = 16;
     curr->fd_table = calloc(curr->fd_capacity, sizeof(vfs_file_t*));
+    if (!curr->fd_table) {
+        free(curr);
+        return 0;
+    }
     curr->next = proc_contexts;
     proc_contexts = curr;
     return curr;
@@ -138,9 +143,11 @@ vfs_proc_ctx_t* get_or_create_proc_ctx(apid_t pid) {
 
 int vfs_alloc_fd(apid_t pid) {
     vfs_proc_ctx_t* ctx = get_or_create_proc_ctx(pid);
+    if (!ctx) return -1;
     for (int i = 0; i < ctx->fd_capacity; i++) {
         if (!ctx->fd_table[i]) {
             ctx->fd_table[i] = calloc(1, sizeof(vfs_file_t));
+            if (!ctx->fd_table[i]) return -1;
             ctx->fd_table[i]->id = i + 1;
             ctx->fd_table[i]->owner_pid = pid;
             return i + 1;
@@ -148,10 +155,13 @@ int vfs_alloc_fd(apid_t pid) {
     }
     int old_cap = ctx->fd_capacity;
     ctx->fd_capacity *= 2;
-    ctx->fd_table = realloc(ctx->fd_table, ctx->fd_capacity * sizeof(vfs_file_t*));
+    vfs_file_t** new_table = (vfs_file_t**)realloc(ctx->fd_table, ctx->fd_capacity * sizeof(vfs_file_t*));
+    if (!new_table) return -1;
+    ctx->fd_table = new_table;
     memset(ctx->fd_table + old_cap, 0, old_cap * sizeof(vfs_file_t*));
     
     ctx->fd_table[old_cap] = calloc(1, sizeof(vfs_file_t));
+    if (!ctx->fd_table[old_cap]) return -1;
     ctx->fd_table[old_cap]->id = old_cap + 1;
     ctx->fd_table[old_cap]->owner_pid = pid;
     return old_cap + 1;
@@ -160,13 +170,14 @@ int vfs_alloc_fd(apid_t pid) {
 vfs_file_t* vfs_get_file(int fd, apid_t pid) {
     if (fd < 1) return NULL;
     vfs_proc_ctx_t* ctx = get_or_create_proc_ctx(pid);
-    if (fd > ctx->fd_capacity) return NULL;
+    if (!ctx || fd > ctx->fd_capacity) return NULL;
     return ctx->fd_table[fd - 1];
 }
 
 void vfs_free_fd(int fd, apid_t pid) {
     if (fd < 1) return;
     vfs_proc_ctx_t* ctx = get_or_create_proc_ctx(pid);
+    if (!ctx) return;
     if (fd <= ctx->fd_capacity && ctx->fd_table[fd - 1]) {
         free(ctx->fd_table[fd - 1]);
         ctx->fd_table[fd - 1] = NULL;
@@ -489,6 +500,7 @@ typedef struct vfs_part_ctx {
 void vfs_link_mounted_fs(vfs_node_t* p_node, fs_driver_t* fs_drv, fs_instance_t fs_inst, 
                          const char* disk_name, const char* part_name, vfs_node_t* mnt_id_node, vfs_node_t* mnt_node, int is_bootable) {
     vfs_node_t* fs_node = vfs_mkdir(p_node, "fs", 1, 0, 0755);
+    if (!fs_node) return;
     fs_node->type = VFS_TYPE_MOUNT_POINT;
     fs_node->mount.driver = fs_drv;
     fs_node->mount.fs_inst = fs_inst;
@@ -516,6 +528,7 @@ void vfs_on_partition_found(block_dev_t* raw_disk, uint8_t part_id, uint64_t sta
     vfs_node_t* p_node = vfs_mkdir(ctx->disk_node, part_name, 1, 0, 0755);
     
     block_dev_t* part_dev = malloc(sizeof(block_dev_t));
+    if (!part_dev) return;
     memcpy(part_dev, raw_disk, sizeof(block_dev_t));
     part_dev->partition_offset_lba = start_lba;
     part_dev->size_sectors = size_sectors;
@@ -552,29 +565,38 @@ void vfs_on_partition_found(block_dev_t* raw_disk, uint8_t part_id, uint64_t sta
 
 void vfs_init_tree() {
     vfs_root = calloc(1, sizeof(vfs_node_t));
+    if (!vfs_root) return;
     vfs_root->type = VFS_TYPE_DIR;
 	vfs_root->uid = 1;
     vfs_root->gid = 0;
     vfs_root->mode = 0755;
 
     vfs_node_t* hw   = vfs_mkdir(vfs_root, "hw", 1, 0, 0755);
-    vfs_mkdev(hw, "null", 1, 0, 0666, dev_read_null, dev_write_null, 0);
-    vfs_mkdev(hw, "zero", 1, 0, 0666, dev_read_zero, dev_write_null, 0);
-    vfs_mkdev(hw, "urandom", 1, 0, 0666, dev_read_urandom, dev_write_null, 0);
+    if (hw) {
+        vfs_mkdev(hw, "null", 1, 0, 0666, dev_read_null, dev_write_null, 0);
+        vfs_mkdev(hw, "zero", 1, 0, 0666, dev_read_zero, dev_write_null, 0);
+        vfs_mkdev(hw, "urandom", 1, 0, 0666, dev_read_urandom, dev_write_null, 0);
+    }
 
     vfs_node_t* sys  = vfs_mkdir(vfs_root, "sys", 1, 0, 0755);
     vfs_node_t* tasks = vfs_mkdir(vfs_root, "tasks", 1, 0, 0755);
-    tasks->type = VFS_TYPE_MOUNT_POINT;
-    tasks->mount.driver = &procfs_driver;
-    tasks->mount.fs_inst = procfs_driver.mount(0, 0);
+    if (tasks) {
+        tasks->type = VFS_TYPE_MOUNT_POINT;
+        tasks->mount.driver = &procfs_driver;
+        tasks->mount.fs_inst = procfs_driver.mount(0, 0);
 	tasks->mount.is_virtual = 1;
+    }
     
     vfs_node_t* mnt  = vfs_mkdir(vfs_root, "mnt", 1, 0, 0755);
-    vfs_node_t* mnt_id = vfs_mkdir(mnt, "id", 1, 0, 0755);
+    vfs_node_t* mnt_id = mnt ? vfs_mkdir(mnt, "id", 1, 0, 0755) : 0;
     
-    vfs_node_t* sysstat  = vfs_mkdir(sys, "stat", 1, 0, 0755);
-    vfs_mkdev(sysstat, "uptime", 1, 0, 0444, dev_read_uptime, 0, 0);
-    vfs_mkdev(sysstat, "flags", 1, 0, 0444, dev_read_flags, 0, 0);
+    if (sys) {
+        vfs_node_t* sysstat  = vfs_mkdir(sys, "stat", 1, 0, 0755);
+        if (sysstat) {
+            vfs_mkdev(sysstat, "uptime", 1, 0, 0444, dev_read_uptime, 0, 0);
+            vfs_mkdev(sysstat, "flags", 1, 0, 0444, dev_read_flags, 0, 0);
+        }
+    }
     
     int global_disk_id = 0;
     int global_part_id = 0;
@@ -598,8 +620,10 @@ void vfs_init_tree() {
             char disk_name[32];
             sprintf(disk_name, "%s%d", disk_drv->name, i); // "ide0", "ide1"
             vfs_node_t* d_node = vfs_mkdir(hw, disk_name, 1, 0, 0755);
+            if (!d_node) continue;
             
             block_dev_t* raw_disk = malloc(sizeof(block_dev_t));
+            if (!raw_disk) continue;
             memset(raw_disk, 0, sizeof(block_dev_t));
             raw_disk->driver = disk_drv;
             raw_disk->disk_inst = d_inst;
@@ -650,7 +674,8 @@ void vfs_resolve_from(vfs_node_t* start_node, const char* path, vfs_path_result_
 
     vfs_node_t* current;
     
-    char* path_copy = strdup(path); 
+    char* path_copy = strdup(path);
+    if (!path_copy) return;
     char* cursor;
 	if (path[0] == '/') {
         current = vfs_root;
@@ -1470,6 +1495,13 @@ void handle_vfs_request(message_t* in) {
                 out.param1 = VFS_ERR_NOTFOUND;
                 break;
             }
+            // Один сектор устройства — 512 байт, а буфер шм-для-раздела
+            // может оказаться меньше: иначе block_read()/block_write()
+            // перепишут память за выделенной областью.
+            if (count > UINT64_MAX / 512 || count * 512 > shm_get_size(shm_id)) {
+                out.param1 = VFS_ERR_UNKNOWN;
+                break;
+            }
             
             void* buf = shm_map(shm_id);
             if (!buf) {
@@ -1495,6 +1527,10 @@ void handle_vfs_request(message_t* in) {
             
             if (!valid_block_device(dev)) {
                 out.param1 = VFS_ERR_NOTFOUND;
+                break;
+            }
+            if (count > UINT64_MAX / 512 || count * 512 > shm_get_size(shm_id)) {
+                out.param1 = VFS_ERR_UNKNOWN;
                 break;
             }
             
