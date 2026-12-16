@@ -99,6 +99,10 @@ LoadFAT32File:
     mov [DestSegment], bx
     mov [FileNamePtr], si
 
+    movzx ecx, byte [fs:0x7C0D]
+    test ecx, ecx
+    jz .bad_cluster
+
     mov eax, [fs:0x7C2C]
     mov [Cluster], eax
 
@@ -144,6 +148,18 @@ LoadFAT32File:
     
     mov eax, [es:di + 0x1C]
     mov [FileSize], eax
+    mov [BytesLeft], eax
+
+    // Буфер назначения фиксированного размера: читать больше
+    // размера файла в нём нельзя.
+    cmp eax, 0x1000
+    ja .file_too_big
+
+    movzx ecx, byte [fs:0x7C0D]
+    test ecx, ecx
+    jz .bad_cluster
+    shl ecx, 5
+    mov [ClusterSize], ecx
 
     mov es, [cs:DestSegment]
     xor bx, bx
@@ -152,6 +168,7 @@ LoadFAT32File:
     call ClusterToLBA
     movzx cx, byte [fs:0x7C0D]
     call ReadSectors
+    jc .read_error
 
     movzx ax, byte [fs:0x7C0D]
     shl ax, 5
@@ -159,14 +176,38 @@ LoadFAT32File:
     add dx, ax
     mov es, dx
 
+    // Останавливаемся по концу файла, а не по концу цепочки кластеров:
+    // иначе последний кластер читается целиком и перезаписывает память
+    // за буфером.
+    mov eax, [BytesLeft]
+    sub eax, [ClusterSize]
+    mov [BytesLeft], eax
+    jle .load_done
+
     call GetNextCluster
     cmp eax, 0x0FFFFFF8
     jb .load
 
+.load_done:
     pop bx
     mov ax, 0x0900
     mov ds, ax
     mov eax, [FileSize]
+    ret
+
+.file_too_big:
+    pop bx
+    xor eax, eax
+    ret
+
+.bad_cluster:
+    pop bx
+    xor eax, eax
+    ret
+
+.read_error:
+    pop bx
+    xor eax, eax
     ret
 
 ClusterToLBA:
@@ -215,7 +256,13 @@ ReadSectors:
     mov dl, [cs:DrvNum]
     mov si, DAP
     int 0x13
+    jc .read_error
     popad
+    ret
+
+.read_error:
+    popad
+    mov eax, 0xFFFFFFFF
     ret
 
 SigText      db 'AOSLDR'
@@ -230,6 +277,8 @@ Cluster      dd 0
 FileNamePtr  dw 0
 DestSegment  dw 0
 FileSize     dd 0
+BytesLeft    dd 0
+ClusterSize  dd 0
 InitrdSize   dd 0
 FATStartLBA  dd 0
 DataStartLBA dd 0

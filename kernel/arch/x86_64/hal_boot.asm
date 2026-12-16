@@ -221,6 +221,7 @@ get_memory_map:
 	
 init_vbe:
     pusha
+    push fs
     mov ax, 0
     mov es, ax
     
@@ -233,7 +234,10 @@ init_vbe:
     jne .vbe_fail
 
     mov ax, [di + 14] ; Offset
-    mov fs, [di + 16] ; Segment
+    mov bx, [di + 16] ; Segment
+    test bx, bx
+    jz .vbe_fail
+    mov fs, bx
     mov si, ax
 
 .find_mode_loop:
@@ -303,10 +307,12 @@ init_vbe:
     mov cx, 6
     rep movsb
 
+    pop fs
     popa
     ret
 
 .vbe_fail:
+    pop fs
     popa
     ret
 
