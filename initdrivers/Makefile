@@ -44,50 +44,66 @@ $(TEMP_DIR)/AUTHDRIVER.ELF: $(TEMP_DIR)/authdriver.o
 $(TEMP_DIR)/VFSDRIVER.ELF:  $(VFSDRIVER_OBJS)
 
 $(INITDRIVERS): $(TEMP_DIR)/aos_start.o $(LIBS_DIR)/libaos.a | prepare
-	$(ECHO) "${YELLOW}[   LD    ]${NC} $@\\n"
+	$(ECHO) "${YELLOW}[   LD    ]${NC} (INITDRIVERS) $@\n"
 	$(Q)$(LD) $(LDFLAGS) -Map $(TEMP_DIR)/$(notdir $(basename $@)).map -T $(USER_LDSCRIPT) \
 		$(TEMP_DIR)/aos_start.o $(filter-out $(TEMP_DIR)/aos_start.o $(LIBS_DIR)/libaos.a,$^) $(LIBS_DIR)/libaos.a -o $@-DEBUG
-	$(ECHO) "${PURPLE}[ OBJCOPY ]${NC} Stripping debug info for $@\\n"
+	$(ECHO) "${PURPLE}[ OBJCOPY ]${NC} (INITDRIVERS) Stripping debug info for $@\n"
 	$(Q)$(OBJCOPY) --strip-debug $@-DEBUG $@
 ifeq ($(DEBUG), 1)
-	$(ECHO) "${BROWN}[   CP    ]${NC} $@-DEBUG ${GREEN}->${NC} ${DEBUG_DIR}/$(notdir $@)\\n"
+	$(ECHO) "${BROWN}[   CP    ]${NC} (INITDRIVERS) $@-DEBUG ${GREEN}->${NC} ${DEBUG_DIR}/$(notdir $@)\n"
 	$(Q)$(CP) $@-DEBUG $(DEBUG_DIR)/$(notdir $@)
 endif
 
 $(DISK_DIR)/INITRD.TAR: $(INITDRIVERS) | prepare
-	$(ECHO) "${PURPLE}[   TAR   ]${NC} $@\\n"
+	$(ECHO) "${PURPLE}[   TAR   ]${NC} (INITDRIVERS) $@\n"
 	$(Q)$(TAR) -cf $@ -C $(TEMP_DIR) $(notdir $(INITDRIVERS))
 
 $(TEMP_DIR)/%.o: $(INITDRIVERS_SRC_DIR)/%.c | prepare
-	$(ECHO) "${CYAN}[   CC    ]${NC} $<\\n"
+	$(ECHO) "${CYAN}[   CC    ]${NC} (INITDRIVERS) $<\n"
 	$(Q)$(CC) $(DRV_CFLAGS) -c $< -o $@
 
 $(TEMP_DIR)/%.o: $(VFS_SRC_DIR)/%.c | prepare
-	$(ECHO) "${CYAN}[   CC    ]${NC} $<\\n"
+	$(ECHO) "${CYAN}[   CC    ]${NC} (INITDRIVERS) $<\n"
 	$(Q)$(CC) $(DRV_CFLAGS) $(VFS_INC) -c $< -o $@
 
 prepare:
-	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${BUILD_DIR}\\n"
+	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${BUILD_DIR}\n"
 	$(Q)$(MKDIR) -p $(BUILD_DIR)
-	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${TEMP_DIR}\\n"
+	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${TEMP_DIR}\n"
 	$(Q)$(MKDIR) -p $(TEMP_DIR)
-	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${LIBS_DIR}\\n"
+	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${LIBS_DIR}\n"
 	$(Q)$(MKDIR) -p $(LIBS_DIR)
-	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${DISK_DIR}\\n"
+	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${DISK_DIR}\n"
 	$(Q)$(MKDIR) -p $(DISK_DIR)
 ifeq ($(DEBUG), 1)
-	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${DEBUG_DIR}\\n"
+	$(ECHO) "${RED}[  MKDIR  ]${NC} (INITDRIVERS) ${DEBUG_DIR}\n"
 	$(Q)$(MKDIR) -p $(DEBUG_DIR)
 endif
 
 # Для линковки нужны libaos.a и aos_start.o из AOSLIB.
-ifeq ($(wildcard $(AOSLIB_DIR)/Makefile),)
+ifeq ($(SDK_PREBUILT),1)
+# SDK уже собран корневой сборкой: только копируем готовые артефакты.
+$(TEMP_DIR)/aos_start.o: | prepare
+	@test -f "$(AOSLIB_START)" || { echo "error: missing $(AOSLIB_START); initialize sdk/aoslib" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIB_START)" "$@"
+
+$(LIBS_DIR)/libaos.a: | prepare
+	@test -f "$(AOSLIB_ARCHIVE)" || { echo "error: missing $(AOSLIB_ARCHIVE); initialize sdk/aoslib" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIB_ARCHIVE)" "$@"
+
+else ifeq ($(wildcard $(AOSLIB_DIR)/Makefile),)
 # SDK не инициализирован: ожидаем готовые артефакты (например, из корневой сборки).
 $(TEMP_DIR)/aos_start.o:
-	@test -f "$@" || { echo "error: missing $(AOSLIB_START); initialize sdk/aoslib" >&2; exit 1; }
+	@test -f "$(AOSLIB_START)" || { echo "error: missing $(AOSLIB_START); initialize sdk/aoslib" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIB_START)" "$@"
 
 $(LIBS_DIR)/libaos.a:
-	@test -f "$@" || { echo "error: missing $(AOSLIB_ARCHIVE); initialize sdk/aoslib" >&2; exit 1; }
+	@test -f "$(AOSLIB_ARCHIVE)" || { echo "error: missing $(AOSLIB_ARCHIVE); initialize sdk/aoslib" >&2; exit 1; }
+	@mkdir -p "$(dir $@)"
+	@cp "$(AOSLIB_ARCHIVE)" "$@"
 else
 # SDK доступен: собираем недостающие артефакты через submake.
 $(TEMP_DIR)/aos_start.o: $(AOSLIB_START) | prepare
@@ -97,15 +113,15 @@ $(LIBS_DIR)/libaos.a: $(AOSLIB_ARCHIVE) | prepare
 	$(Q)$(CP) "$<" "$@"
 
 $(AOSLIB_ARCHIVE) $(AOSLIB_START) &: $(AOSLIB_INPUTS)
-	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS      ) ${AOSLIB_DIR}\\n"
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOSLIB  ) ${AOSLIB_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(AOSLIB_DIR)" $(MAKE_FLAGS) all
 	$(Q)$(TOUCH) "$(AOSLIB_ARCHIVE)" "$(AOSLIB_START)"
 endif
 
 clean:
-	$(ECHO) "${DRED}[   RM    ]${NC} (INITDRIVERS) ${TEMP_DIR}\\n"
+	$(ECHO) "${DRED}[   RM    ]${NC} (INITDRIVERS) ${TEMP_DIR}\n"
 	$(Q)$(RM) -rf "$(TEMP_DIR)"
-	$(ECHO) "${DRED}[   RM    ]${NC} (INITDRIVERS) ${BUILD_DIR}\\n"
+	$(ECHO) "${DRED}[   RM    ]${NC} (INITDRIVERS) ${BUILD_DIR}\n"
 	$(Q)$(RM) -rf "$(BUILD_DIR)"
-	$(ECHO) "${DRED}[   RM    ]${NC} (INITDRIVERS) ${DEBUG_DIR}\\n"
+	$(ECHO) "${DRED}[   RM    ]${NC} (INITDRIVERS) ${DEBUG_DIR}\n"
 	$(Q)$(RM) -rf "$(DEBUG_DIR)"

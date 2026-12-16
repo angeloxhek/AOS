@@ -1,0 +1,10 @@
+# Local kernel build artifacts (kernel/Makefile keeps them inside $(CURDIR))
+build/
+temp/
+debug/
+include.mk
+*.o
+*.bin
+*.elf
+*.map
+*.d

@@ -1,3 +1,11 @@
+ROOT_DIR ?= $(abspath $(CURDIR)/..)
+
+ifeq ($(wildcard $(CURDIR)/include.mk),)
+$(shell cp "$(ROOT_DIR)/include.mk" "$(CURDIR)/include.mk")
+endif
+ifeq ($(wildcard $(CURDIR)/include.mk),)
+$(error missing $(CURDIR)/include.mk; copy $(ROOT_DIR)/include.mk)
+endif
 include $(CURDIR)/include.mk
 
 .DEFAULT_GOAL := all
@@ -5,12 +13,12 @@ include $(CURDIR)/include.mk
 .PHONY: all prepare getinclude
 
 KERNEL_DIR := $(CURDIR)
-KERNEL_BUILD_DIR := $(KERNEL_DIR)/build
 
 ARCH_DIR := $(KERNEL_DIR)/arch/$(ARCH)
 TEMP_DIR := $(KERNEL_DIR)/temp
 DEBUG_DIR := $(KERNEL_DIR)/debug
-BUILD_DIR := $(KERNEL_BUILD_DIR)
+BUILD_DIR := $(KERNEL_DIR)/build/$(ARCH)
+DISK_DIR := $(BUILD_DIR)/volume
 
 include $(ARCH_DIR)/arch.mk
 include $(ARCH_DIR)/archinclude_$(ARCH).mk
@@ -27,8 +35,8 @@ COMMON_OBJS = $(TEMP_DIR)/caosldr.o $(TEMP_DIR)/pmm.o \
 
 KERNEL_OBJS = $(COMMON_OBJS) $(ARCH_OBJS)
 
-all: prepare loaders $(BUILD_DIR)/AOSLDR.BIN | prepare
-	@echo "[ AOSLDR Build Successful for $(ARCH)! ]"
+all: prepare loaders $(DISK_DIR)/AOSLDR.BIN | prepare
+	@echo "[   OK    ] (AOSLDR   ) Build successful for $(ARCH)!"
 
 prepare:
 	@echo "[ AOSLDR Arch: $(ARCH) ]"
@@ -36,12 +44,14 @@ prepare:
 	$(Q)$(MKDIR) -p $(BUILD_DIR)
 	$(ECHO) "${RED}[  MKDIR  ]${NC} (AOSLDR   ) ${TEMP_DIR}\n"
 	$(Q)$(MKDIR) -p $(TEMP_DIR)
+	$(ECHO) "${RED}[  MKDIR  ]${NC} (AOSLDR   ) ${DISK_DIR}\n"
+	$(Q)$(MKDIR) -p $(DISK_DIR)
 ifeq ($(DEBUG), 1)
 	$(ECHO) "${RED}[  MKDIR  ]${NC} (AOSLDR   ) ${DEBUG_DIR}\n"
 	$(Q)$(MKDIR) -p $(DEBUG_DIR)
 endif
 
-$(BUILD_DIR)/AOSLDR.BIN: $(KERNEL_OBJS) $(KERNEL_LDSCRIPT) | prepare
+$(DISK_DIR)/AOSLDR.BIN: $(KERNEL_OBJS) $(KERNEL_LDSCRIPT) | prepare
 	$(ECHO) "${YELLOW}[   LD    ]${NC} (AOSLDR   ) (Pass 1) ${TEMP_DIR}/aosldr.elf\n"
 	$(Q)$(LD) $(LDFLAGS) --no-warn-rwx-segments -T $(KERNEL_LDSCRIPT) -Map $(TEMP_DIR)/aosldr.map -o $(TEMP_DIR)/aosldr_tmp.elf $(KERNEL_OBJS)
 ifeq ($(DEBUG), 1)

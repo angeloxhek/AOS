@@ -1,0 +1,10 @@
+# Local driver build artifacts (drivers/Makefile keeps them inside $(CURDIR))
+build/
+temp/
+debug/
+include.mk
+*.o
+*.elf
+*.map
+*.d
+*.a

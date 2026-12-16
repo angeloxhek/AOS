@@ -1,0 +1,10 @@
+# Local initrd build artifacts (initdrivers/Makefile keeps them inside $(CURDIR))
+build/
+temp/
+debug/
+include.mk
+*.o
+*.elf
+*.map
+*.d
+*.tar

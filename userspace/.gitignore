@@ -1,0 +1,9 @@
+# Local userspace build artifacts (userspace/Makefile keeps them inside $(CURDIR))
+build/
+temp/
+debug/
+include.mk
+*.o
+*.elf
+*.map
+*.d
