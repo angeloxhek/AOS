@@ -158,7 +158,7 @@ void hal_destroy_address_space(process_t* proc) {
     if (current_thread && current_thread->owner == proc) {
         hal_set_current_address_space(PHYS_PML4);
     }
-    pmm_free_block(proc->page_directory);
+    pmm_free_block((uint64_t)proc->page_directory);
 }
 
 uint64_t hal_get_total_ram(boot_info_t* boot_info) {
