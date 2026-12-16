@@ -159,6 +159,10 @@ LoadFAT32File:
     test ecx, ecx
     jz .bad_cluster
     shl ecx, 5
+    // Один кластер читается в буфер целиком: если он больше самого
+    // буфера, последняя итерация выйдет за его конец.
+    cmp ecx, 0x1000
+    ja .file_too_big
     mov [ClusterSize], ecx
 
     mov es, [cs:DestSegment]
