@@ -125,13 +125,20 @@ int64_t ipc_try_receive(message_t* out_msg) {
 int64_t ipc_receive(message_t* out_msg) {
     while (1) {
         uint64_t irq = hal_irq_save();
-        if (!__ipc_pop_msg(out_msg)) {
-            hal_irq_restore(irq);
-            return SYS_RES_OK;
-        }
+        // Флаг и состояние «ждём сообщение» выставляются ДО попытки
+        // забрать сообщение: иначе отправитель, пришедший между проверкой
+        // очереди и блокировкой, не заметит спящего потока и сообщение
+        // останется в очереди без будильки.
         current_thread->waiting_for_msg = 1;
         current_thread->state = THREAD_BLOCKED;
-        schedule();
+        if (!__ipc_pop_msg(out_msg)) {
+            schedule();
+            hal_irq_restore(irq);
+            continue;
+        }
+        current_thread->state = THREAD_READY;
+        current_thread->waiting_for_msg = 0;
         hal_irq_restore(irq);
+        return SYS_RES_OK;
     }
 }

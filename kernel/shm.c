@@ -48,7 +48,12 @@ uint64_t shm_alloc(uint64_t size_bytes, uint64_t* out_vaddr) {
 
     uint64_t page_count = (size_bytes + 4095) / 4096;
 
-    if (page_count > (pmm_get_free_blocks() - 1024)) {
+    // (size_bytes + 4095) и page_count * sizeof(uint64_t) должны быть
+    // вычислимы: иначе учёт страниц и таблица phys_pages разойдутся.
+    if (size_bytes > UINT64_MAX - 4095 || page_count > UINT64_MAX / sizeof(uint64_t)) {
+        return 0;
+    }
+    if (pmm_get_free_blocks() < 1024 + page_count) {
         return 0;
     }
 
@@ -127,6 +132,13 @@ uint64_t shm_map(uint64_t shm_id) {
     if (!has_access) return 0;
 
     uint64_t target_vaddr = current_thread->owner->next_shm_vaddr;
+
+    // Узел учёта выделяем до изменения указателя: если malloc() не
+    // удался, в адресном пространстве не останется «сиротых» страниц,
+    // которые shm_free() уже не сможет снять.
+    shm_map_node_t* mn = (shm_map_node_t*)kernel_malloc(sizeof(shm_map_node_t));
+    if (!mn) return 0;
+
     current_thread->owner->next_shm_vaddr += (obj->page_count * 4096);
 
     for (uint64_t i = 0; i < obj->page_count; i++) {
@@ -134,9 +146,6 @@ uint64_t shm_map(uint64_t shm_id) {
     }
 
     hal_flush_tlb();
-
-    shm_map_node_t* mn = (shm_map_node_t*)kernel_malloc(sizeof(shm_map_node_t));
-    if (!mn) return 0;
 
     mn->pid = current_thread->owner->id;
     mn->vaddr = target_vaddr;
