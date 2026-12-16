@@ -1,7 +1,7 @@
 ROOT_DIR ?= $(CURDIR)
 ARCH ?= x86_64
 
-INCLUDE_CONFIG := $(CURDIR)/include.mk
+INCLUDE_CONFIG := $(ROOT_DIR)/include.mk
 
 KERNEL_DIR := $(ROOT_DIR)/kernel
 KERNEL_ARCH_DIR := $(KERNEL_DIR)/build/$(ARCH)
@@ -28,7 +28,7 @@ LINUX_DIR = $(DISK_DIR)/linux
 
 VFS_INC := -I $(VFS_SRC_DIR)/include
 
-MAKE_FLAGS := ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) DEBUG=$(DEBUG) ROOT_DIR=$(ROOT_DIR) V=$(V) SDK_PREBUILT=1
+MAKE_FLAGS := ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) DEBUG=$(DEBUG) ROOT_DIR=$(ROOT_DIR) V=$(V)
 
 include $(INCLUDE_CONFIG)
 
@@ -55,7 +55,7 @@ $(INCLUDE_CONFIG_SUBMAKES): $(INCLUDE_CONFIG)
 	$(Q)$(CP) -r $(INCLUDE_CONFIG) $@
 
 $(ARCH_INCLUDE_GLOBAL): $(KERNEL_DIR)/include.mk
-	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (KERNEL  ) Get arch ${ARCH} include kernel\n"
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOSLDR   ) Get arch ${ARCH} include kernel\n"
 	$(Q)$(MAKE) -s -C "$(KERNEL_DIR)" $(MAKE_FLAGS) OUTPUT=$(ARCH_INCLUDE_GLOBAL) getarchinclude
 	
 prepare: $(ARCH_INCLUDE_GLOBAL)
@@ -90,7 +90,7 @@ $(TEMP_DIR)/aos_start.o:
 	@cp "$(AOSLIB_START)" "$@"
 else
 $(AOSLIB_ARCHIVE) $(AOSLIB_START) &: $(AOSLIB_INPUTS)
-	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOSLIB  ) ${AOSLIB_DIR}\n"
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOSLIB   ) ${AOSLIB_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(AOSLIB_DIR)" $(MAKE_FLAGS) all
 	$(Q)$(TOUCH) "$(AOSLIB_ARCHIVE)" "$(AOSLIB_START)"
 
@@ -137,30 +137,30 @@ libs: $(BUILD_DIR)/libs/libaos.a $(BUILD_DIR)/libs/libaoslin.a \
       $(TEMP_DIR)/aos_start.o $(TEMP_DIR)/libc_start.o $(TEMP_DIR)/libaoslin.a | prepare
 	
 kernel: $(KERNEL_DIR)/include.mk $(KERNEL_DISK_DIR)/AOSLDR.BIN | prepare
-	$(ECHO) "${BROWN}[   CP    ]${NC} (KERNEL  ) ${KERNEL_DISK_DIR}/* ${GREEN}->${NC} ${DISK_DIR}/\n"
-	$(Q)$(CP) -r "$(KERNEL_DISK_DIR)/*" "$(DISK_DIR)/"
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOSLDR   ) ${KERNEL_DISK_DIR}/* ${GREEN}->${NC} ${DISK_DIR}/\n"
+	$(Q)$(CP) -r $(KERNEL_DISK_DIR)/. $(DISK_DIR)/
 
 $(KERNEL_DISK_DIR)/AOSLDR.BIN: $(KERNEL_DIR)/include.mk | prepare
-	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (KERNEL  ) ${KERNEL_DIR}\n"
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOSLDR   ) ${KERNEL_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(KERNEL_DIR)" $(MAKE_FLAGS) all
 	
 initdrivers: $(INITDRIVERS_SRC_DIR)/include.mk | prepare libs
-	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (INITDRIVERS) ${INITDRIVERS_SRC_DIR}\n"
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS-INIT ) ${INITDRIVERS_SRC_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(INITDRIVERS_SRC_DIR)" $(MAKE_FLAGS) all
-	$(ECHO) "${BROWN}[   CP    ]${NC} (INITDRIVERS) ${INITDRIVERS_SRC_DIR}/build/$(ARCH)/volume/INITRD.TAR ${GREEN}->${NC} ${DISK_DIR}/\n"
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-INIT ) ${INITDRIVERS_SRC_DIR}/build/$(ARCH)/volume/INITRD.TAR ${GREEN}->${NC} ${DISK_DIR}/\n"
 	$(Q)$(CP) -r "$(INITDRIVERS_SRC_DIR)/build/$(ARCH)/volume/INITRD.TAR" "$(DISK_DIR)/"
 ifeq ($(DEBUG), 1)
-	$(ECHO) "${BROWN}[   CP    ]${NC} (INITDRIVERS) ${INITDRIVERS_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-INIT ) ${INITDRIVERS_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
 	$(Q)$(CP) -r "$(INITDRIVERS_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
 endif
 
 drivers: $(DRIVERS_SRC_DIR)/include.mk | prepare libs
-	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (DRIVERS  ) ${DRIVERS_SRC_DIR}\n"
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS-DRV  ) ${DRIVERS_SRC_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(DRIVERS_SRC_DIR)" $(MAKE_FLAGS) all
-	$(ECHO) "${BROWN}[   CP    ]${NC} (DRIVERS  ) ${DRIVERS_SRC_DIR}/build/$(ARCH)/volume/drivers ${GREEN}->${NC} ${DRIVERS_DIR}/\n"
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-DRV  ) ${DRIVERS_SRC_DIR}/build/$(ARCH)/volume/drivers ${GREEN}->${NC} ${DRIVERS_DIR}/\n"
 	$(Q)$(CP) -r "$(DRIVERS_SRC_DIR)/build/$(ARCH)/volume/drivers/." "$(DRIVERS_DIR)/"
 ifeq ($(DEBUG), 1)
-	$(ECHO) "${BROWN}[   CP    ]${NC} (DRIVERS  ) ${DRIVERS_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-DRV  ) ${DRIVERS_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
 	$(Q)$(CP) -r "$(DRIVERS_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
 endif
 
@@ -179,12 +179,12 @@ $(ASSETS_STAMP): $(ASSETS_INPUTS) | prepare
 	$(Q)$(TOUCH) "$@"
 
 userspace: $(USERSPACE_SRC_DIR)/include.mk | prepare libs
-	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (USERSPACE) ${USERSPACE_SRC_DIR}\n"
+	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS-USR  ) ${USERSPACE_SRC_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(USERSPACE_SRC_DIR)" $(MAKE_FLAGS) all
-	$(ECHO) "${BROWN}[   CP    ]${NC} (USERSPACE) ${USERSPACE_SRC_DIR}/build/$(ARCH)/volume/bin ${GREEN}->${NC} ${BIN_DIR}/\n"
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-USR  ) ${USERSPACE_SRC_DIR}/build/$(ARCH)/volume/bin ${GREEN}->${NC} ${BIN_DIR}/\n"
 	$(Q)$(CP) -r "$(USERSPACE_SRC_DIR)/build/$(ARCH)/volume/bin/." "$(BIN_DIR)/"
 ifeq ($(DEBUG), 1)
-	$(ECHO) "${BROWN}[   CP    ]${NC} (USERSPACE) ${USERSPACE_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
+	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-USR  ) ${USERSPACE_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
 	$(Q)$(CP) -r "$(USERSPACE_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
 endif
 	

@@ -1,12 +1,6 @@
-ROOT_DIR ?= $(abspath $(CURDIR)/..)
+ROOT_DIR ?= $(CURDIR)
 
-ifeq ($(wildcard $(CURDIR)/include.mk),)
-$(shell cp "$(ROOT_DIR)/include.mk" "$(CURDIR)/include.mk")
-endif
-ifeq ($(wildcard $(CURDIR)/include.mk),)
-$(error missing $(CURDIR)/include.mk; copy $(ROOT_DIR)/include.mk)
-endif
-include $(CURDIR)/include.mk
+include $(ROOT_DIR)/include.mk
 
 .DEFAULT_GOAL := all
 .SECONDARY:
