@@ -5,6 +5,7 @@
 // -------------------------
 
 int copy_string_from_user(const char* user_src, char* kernel_dest, int max_len) {
+    if (!kernel_dest || max_len <= 0) return 0;
     if (!hal_is_valid_user_pointer(user_src)) return 0;
     int i;
     for (i = 0; i < max_len; i++) {
@@ -355,6 +356,10 @@ void generic_syscall_handler(syscall_args_t* args) {
                 args->ret = SYS_RES_INVALID;
                 break;
             }
+            if (kargs.size == 0 || kargs.size > (uint64_t)0x40000000) {
+                args->ret = SYS_RES_INVALID;
+                break;
+            }
 
             int valid = 1;
             for (uint64_t i = 0; i < kargs.size; i += 4096) {
@@ -365,7 +370,11 @@ void generic_syscall_handler(syscall_args_t* args) {
                 break;
             }
 			
-			uint64_t free_bytes = (pmm_get_free_blocks() - 1024) * 4096;
+            if (pmm_get_free_blocks() < 1024) {
+                args->ret = SYS_RES_OOM;
+                break;
+            }
+            uint64_t free_bytes = (pmm_get_free_blocks() - 1024) * 4096;
 			
 			if (kargs.size > free_bytes) {
                 args->ret = SYS_RES_OOM;
@@ -413,8 +422,19 @@ void generic_syscall_handler(syscall_args_t* args) {
             hal_copy_address_space(parent->page_directory, child->page_directory);
 
             thread_t* child_thread = create_thread_core((uint64_t)child->page_directory, child, THREAD_BLOCKED);
+            if (!child_thread) {
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
 			
 			child->main_thread = child_thread;
+            
+            // create_thread_core() не создаёт TLS/TCB: у ребёнка нет
+            // fs_base, хотя page tables унаследованы и TLS-страница
+            // процесса у него есть. Копируем дескриптор TCB.
+            child_thread->fs_base = current_thread->fs_base;
+            child_thread->tcb_phys_page = current_thread->tcb_phys_page;
+            child_thread->tcb_page_offset = current_thread->tcb_page_offset;
             
             hal_prepare_fork_context(current_thread, child_thread);
             
@@ -441,6 +461,10 @@ void generic_syscall_handler(syscall_args_t* args) {
                 args->ret = SYS_RES_INVALID;
                 break;
             }
+            if (kargs.size == 0 || kargs.size > (uint64_t)0x40000000) {
+                args->ret = SYS_RES_INVALID;
+                break;
+            }
 			
 			int valid = 1;
             for (uint64_t i = 0; i < kargs.size; i += 4096) {
@@ -451,7 +475,11 @@ void generic_syscall_handler(syscall_args_t* args) {
                 break;
             }
 			
-			uint64_t free_bytes = (pmm_get_free_blocks() - 1024) * 4096;
+            if (pmm_get_free_blocks() < 1024) {
+                args->ret = SYS_RES_OOM;
+                break;
+            }
+            uint64_t free_bytes = (pmm_get_free_blocks() - 1024) * 4096;
 			
 			if (kargs.size > free_bytes) {
                 args->ret = SYS_RES_OOM;
@@ -475,6 +503,7 @@ void generic_syscall_handler(syscall_args_t* args) {
             proc->page_directory = hal_create_address_space();
             if (!proc->page_directory) {
                 kill_thread(current_thread, -1);
+                schedule();
                 args->ret = SYS_RES_KERNEL_ERR;
                 break;
             }
@@ -486,6 +515,7 @@ void generic_syscall_handler(syscall_args_t* args) {
             
             if (elf.result != ELF_RESULT_OK) {
                 kill_thread(current_thread, -1);
+                schedule();
                 args->ret = SYS_RES_KERNEL_ERR;
                 break;
             }

@@ -51,7 +51,16 @@ uint64_t hal_get_kernel_tls_base(void) {
 }
 
 void hal_prepare_fork_context(thread_t* parent, thread_t* child) {
+    if (!parent->stack_base || !child->stack_base) return;
     kernel_memcpy((void*)child->stack_base, (void*)parent->stack_base, 16384); // KERNEL_STACK_SIZE
+
+    // rsp родителя должен указывать внутри его kernel-стека: иначе
+    // сдвиг на разницу базов вынесет rsp ребёнка за границы копируемого
+    // буфера, и запись child_regs->rax пойдёт мимо стека.
+    if (parent->rsp < parent->stack_base ||
+        parent->rsp >= parent->stack_base + 16384) {
+        return;
+    }
     
     uint64_t stack_diff = child->stack_base - parent->stack_base;
     child->rsp = parent->rsp + stack_diff;
