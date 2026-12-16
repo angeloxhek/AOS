@@ -607,6 +607,7 @@ void vfs_init_tree() {
 	boot_dsk.specific.mbr.part_lba = boot_disk_info.specific.mbr.part_lba;
 	memcpy(boot_dsk.specific.gpt.guid, boot_disk_info.specific.gpt.uuid, sizeof(boot_dsk.specific.gpt.guid));
 
+    if (!hw) return;
     for (int d = 0; available_disks[d] != 0; d++) {
         disk_driver_t* disk_drv = available_disks[d];
         int count = disk_drv->init();
