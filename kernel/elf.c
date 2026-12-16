@@ -64,6 +64,10 @@ void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, e
 					ptr = temp_map(phys);
                 } else {
                     phys = pmm_alloc_block();
+                    if (!phys) {
+                        result->result = ELF_RESULT_INVALID;
+                        return;
+                    }
                     hal_map_page_in_space((uint64_t)proc->page_directory, curr_virt, phys, 0x7);
 					ptr = temp_map(phys);
 					kernel_memset(ptr, 0, 4096);
@@ -113,17 +117,27 @@ void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, e
 	
 	if (hdr->e_shstrndx != 0 && hdr->e_shstrndx < hdr->e_shnum) {
         Elf64_Shdr* sh_strtab_hdr = &shdr[hdr->e_shstrndx];
+        if (sh_strtab_hdr->sh_offset >= file_size) {
+            result->result = ELF_RESULT_OK;
+            return;
+        }
         const char* sh_strtab = (const char*)(raw_data + sh_strtab_hdr->sh_offset);
 
         for (int i = 0; i < hdr->e_shnum; i++) {
+            if (shdr[i].sh_name >= file_size || shdr[i].sh_offset >= file_size) continue;
             const char* section_name = sh_strtab + shdr[i].sh_name;
             
             if (kernel_strcmp(section_name, ".driver_info") == 0) {
+                if (shdr[i].sh_offset + sizeof(aos_driver_info_t) > file_size) break;
                 aos_driver_info_t* info = (aos_driver_info_t*)(raw_data + shdr[i].sh_offset);
                 
                 if (info->magic == AOS_DRIVER_MAGIC) {
                     result->is_driver = 1;
-					result->driver_info = (aos_driver_info_t*)kernel_malloc(sizeof(aos_driver_info_t));
+                    result->driver_info = (aos_driver_info_t*)kernel_malloc(sizeof(aos_driver_info_t));
+                    if (!result->driver_info) {
+                        result->is_driver = 0;
+                        break;
+                    }
                     kernel_memcpy(result->driver_info, info, sizeof(aos_driver_info_t));
                 }
                 break;
@@ -167,23 +181,42 @@ void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, e
 
 void load_elf_raw(char* name, uint8_t* raw_data, uint64_t file_size, elf_load_result_t* result) {
     process_t* proc = create_process(name);
+    if (!proc) {
+        result->result = ELF_RESULT_INVALID;
+        return;
+    }
     load_elf_raw_proc(proc, raw_data, file_size, result);
+    if (result->result != ELF_RESULT_OK) {
+        // При ошибке разбора ELF процесс уже выделен (PML4, PEB), но не
+        // будет запущен — освобождаем его ресурсы.
+        hal_destroy_address_space(proc);
+        kernel_free(proc);
+    }
 }
 
 int startup_info_args_copy(startup_info_t* k_info, startup_info_t* child_info, void* kvirt, uint64_t child_virt_addr) {
     child_info->type = k_info->type;
     if (k_info->type == STARTUP_MAIN) {
+        // argv/envp указывают в пользовательский адрес, поэтому их число
+        // ограничено размером страницы, куда копируются строки.
+        if (k_info->data.main.argc > 256 || k_info->data.main.envc > 256) {
+            return -1;
+        }
         child_info->data.main.argc = k_info->data.main.argc;
         child_info->data.main.envc = k_info->data.main.envc;
 
         uint64_t offset = sizeof(startup_info_t);
 
         if (k_info->data.main.argc > 0) {
+            if (offset + ((uint64_t)k_info->data.main.argc + 1) * sizeof(char*) > 4096) {
+                return -1;
+            }
             char** child_argv_base = (char**)((uint64_t)kvirt + offset);
             child_info->data.main.argv = (char**)(child_virt_addr + offset);
             offset += (k_info->data.main.argc + 1) * sizeof(char*);
 
             for (int i = 0; i < k_info->data.main.argc; i++) {
+                if (offset >= 4096) return -1;
                 char* dst = (char*)((uint64_t)kvirt + offset);
                 int len = copy_string_from_user(k_info->data.main.argv[i], dst, 4096 - offset);
                 
@@ -198,11 +231,15 @@ int startup_info_args_copy(startup_info_t* k_info, startup_info_t* child_info, v
         }
 
         if (k_info->data.main.envc > 0) {
+            if (offset + ((uint64_t)k_info->data.main.envc + 1) * sizeof(char*) > 4096) {
+                return -1;
+            }
             char** child_envp_base = (char**)((uint64_t)kvirt + offset);
             child_info->data.main.envp = (char**)(child_virt_addr + offset);
             offset += (k_info->data.main.envc + 1) * sizeof(char*);
 
             for (int i = 0; i < k_info->data.main.envc; i++) {
+                if (offset >= 4096) return -1;
                 char* dst = (char*)((uint64_t)kvirt + offset);
                 int len = copy_string_from_user(k_info->data.main.envp[i], dst, 4096 - offset);
                 
@@ -241,6 +278,10 @@ startup_info_t* prepare_child_startup_info(process_t* proc, startup_info_t* user
     startup_info_t* child_info = (startup_info_t*)kvirt;
     
     if (startup_info_args_copy(k_info, child_info, kvirt, child_virt_addr)) {
+        // Страница ещё отображена в адресном пространстве процесса:
+        // сначала снимаем PTE, иначе освобождённый кадр останется в таблице
+        // и при следующем выделении даст UAF.
+        hal_map_page_in_space((uint64_t)proc->page_directory, child_virt_addr, 0, 0);
         pmm_free_block(phys);
         child_virt_addr = 0;
     }
@@ -263,6 +304,7 @@ startup_info_t* prepare_child_startup_info_kernel(process_t* proc, startup_info_
     startup_info_t* child_info = (startup_info_t*)kvirt;
     
     if (startup_info_args_copy(k_info, child_info, kvirt, child_virt_addr)) {
+        hal_map_page_in_space((uint64_t)proc->page_directory, child_virt_addr, 0, 0);
         pmm_free_block(phys);
         child_virt_addr = 0;
     }
@@ -291,15 +333,17 @@ int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg
     startup_info_t* info_addr = 0;
 	thread_state_t initial_state = THREAD_READY; 
     if (info != NULL) {
-		initial_state = info->state;
+        // info->state читается до проверки указателя — не разыменовывать
+        // произвольный пользовательский адрес ядра.
         if (hal_is_valid_user_pointer(info)) {
+            initial_state = info->state;
             info_addr = prepare_child_startup_info(res->proc, info);
         } else {
             info_addr = prepare_child_startup_info_kernel(res->proc, info);
         }
     }
 	
-	if (res->is_driver) {
+    if (res->is_driver && res->driver_info) {
 		uint16_t temp_ports[ALLOWED_PORTS_MAX];
         for (int i = 0; i < ALLOWED_PORTS_MAX; i++) {
             temp_ports[i] = res->driver_info->allowed_ports[i]; 
