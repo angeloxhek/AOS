@@ -8,6 +8,8 @@ uint64_t temp_bitmap[TEMP_PAGES_COUNT / 64] = {0};
 // -------------------------
 
 void* temp_map(uint64_t phys_addr) {
+    kassert(KGUARD_DETECT, "Unaligned physical address in temp_map",
+            (phys_addr & (PAGE_SIZE - 1)) != 0, phys_addr);
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&temp_lock);
 
@@ -37,20 +39,20 @@ void* temp_map(uint64_t phys_addr) {
 
 void temp_unmap(void* virt_ptr) {
     uint64_t virt_addr = (uint64_t)virt_ptr;
+    kassert(KGUARD_DETECT, "Invalid temporary mapping release",
+            !virt_ptr || virt_addr < TEMP_PAGE_VIRT ||
+            virt_addr >= TEMP_PAGE_VIRT + (TEMP_PAGES_COUNT * PAGE_SIZE) ||
+            ((virt_addr - TEMP_PAGE_VIRT) & (PAGE_SIZE - 1)) != 0,
+            virt_ptr, TEMP_PAGE_VIRT, TEMP_PAGES_COUNT);
 
-    if (virt_addr < TEMP_PAGE_VIRT || virt_addr >= TEMP_PAGE_VIRT + (TEMP_PAGES_COUNT * 4096ULL)) {
-        return; 
-    }
-
-    int bit = (virt_addr - TEMP_PAGE_VIRT) / 4096ULL;
-
-    hal_unmap_page(virt_addr);
-
+    int bit = (virt_addr - TEMP_PAGE_VIRT) / PAGE_SIZE;
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&temp_lock);
-    
-    temp_bitmap[bit / 64] &= ~(1ULL << (bit % 64));
-    
+    uint64_t mask = 1ULL << (bit % 64);
+    kassert(KGUARD_DETECT, "Temporary mapping slot released twice",
+            !(temp_bitmap[bit / 64] & mask), virt_ptr, bit);
+    hal_unmap_page(virt_addr);
+    temp_bitmap[bit / 64] &= ~mask;
     spinlock_release(&temp_lock);
     hal_irq_restore(irq);
 }

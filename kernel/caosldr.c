@@ -362,12 +362,20 @@ __attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uin
 // -------------------------
 
 int expand_heap(uint64_t size) {
+    if (size > UINT64_MAX - sizeof(malloc_header_t) - (PAGE_SIZE - 1)) return 0;
     uint64_t needed_bytes = size + sizeof(malloc_header_t);
     uint64_t needed_pages = (needed_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
-	uint64_t start_limit = heap_current_limit;
+    uint64_t start_limit = heap_current_limit;
     for (uint64_t i = 0; i < needed_pages; i++) {
         uint64_t phys = pmm_alloc_block();
         if (unlikely(!phys)) {
+            uint64_t address_space = hal_get_current_address_space();
+            for (uint64_t j = 0; j < i; j++) {
+                uint64_t virt = start_limit + j * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys(address_space, virt);
+                hal_unmap_page(virt);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
             heap_current_limit = start_limit;
             return 0;
         }
@@ -379,6 +387,7 @@ int expand_heap(uint64_t size) {
 
 void* kernel_malloc(uint64_t size) {
     if (unlikely(size == 0)) return 0;
+    if (unlikely(size > UINT64_MAX - 15)) return 0;
 	kassert(MEMORY_ERROR, "Heap init flag corrupted", (malloc_initialized != 0 && malloc_initialized != 1), malloc_initialized);
     size = (size + 15) & ~15;
     uint64_t irq = hal_irq_save();
@@ -444,9 +453,17 @@ void kernel_free(void* ptr) {
     spinlock_acquire(&heap_lock);
     
     malloc_header_t* header = (malloc_header_t*)((uint8_t*)ptr - sizeof(malloc_header_t));
-    header->is_free = 1;
-    
     malloc_header_t* current = free_list_start;
+    while (current && current != header) current = current->next;
+    kassert(MEMORY_ERROR, "Free pointer is not an allocated heap block",
+            !malloc_initialized || !current || current->is_free ||
+            (uint64_t)current < HAL_HEAP_START ||
+            (uint64_t)current > heap_current_limit - sizeof(malloc_header_t) ||
+            current->size > heap_current_limit - (uint64_t)current - sizeof(malloc_header_t),
+            ptr, current, heap_current_limit, malloc_initialized);
+    current->is_free = 1;
+
+    current = free_list_start;
     while (current) {
         while (current->is_free && current->next && current->next->is_free &&
                ((uint8_t*)current + sizeof(malloc_header_t) + current->size == (uint8_t*)current->next)) {
