@@ -539,6 +539,14 @@ process_t* create_process(const char* name) {
 	temp_unmap(kvirt);
 	
 	new_proc->next_shm_vaddr = 0x600000000000ULL;
+    shm_table_process_init(new_proc);
+    if (!new_proc->shm_table_phys_page) {
+        hal_map_page_in_space((uint64_t)new_proc->page_directory, PEB_VIRT_ADDR, 0, 0);
+        pmm_free_block(new_proc->peb_phys_page);
+        hal_destroy_address_space(new_proc);
+        kernel_free(new_proc);
+        return 0;
+    }
 	new_proc->ipc_queue_limit = 256;
 	
 	new_proc->user.raw = current_thread->owner->user.raw;
@@ -741,6 +749,7 @@ void kernel_main(boot_info_t* boot_info) {
     // the highest physical address, not the sum of usable RAM regions.
     init_pmm(hal_get_pmm_address_limit(boot_info), hal_get_pmm_bitmap_addr());
     hal_pmm_init_regions(boot_info);
+    shm_init();
     kprint("Memory is configured!\n");
 
     hal_interrupts_init();

@@ -87,7 +87,7 @@ static void destroy_pt(uint64_t pt_phys) {
         if (pt_virt[i] & 0x1) {
             if (!(pt_virt[i] & PAGE_SHARED)) {
                 uint64_t page_phys = GET_PHYS_ADDR(pt_virt[i]);
-                pmm_free_block(page_phys);
+                if (page_phys != shm_dead_page_phys) pmm_free_block(page_phys);
             }
         }
     }

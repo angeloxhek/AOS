@@ -71,6 +71,7 @@ typedef struct process_t {
 	uint64_t          heap_limit;
 	uint64_t          next_shm_vaddr;
 	uint64_t          peb_phys_page;
+    uint64_t          shm_table_phys_page;
 	auth_id_t         user;
     struct process_t* next;
 	msg_node_t*       msg_queue_head;
@@ -120,9 +121,23 @@ typedef struct shm_allow_node {
     struct shm_allow_node* next;
 } shm_allow_node_t;
 
+#define AOS_SHM_TABLE_CAPACITY 128
+
+#ifndef AOS_SHM_DESC_DEFINED
+#define AOS_SHM_DESC_DEFINED 1
+typedef struct aos_shm_desc {
+    uint64_t shm_id;
+    uint64_t size;
+    uint64_t vaddr;
+    uint32_t flags;
+    uint32_t active;
+} aos_shm_desc_t;
+#endif
+
 typedef struct shm_map_node {
     apid_t pid;
     uint64_t vaddr;
+    uint32_t table_index;
     struct shm_map_node* next;
 } shm_map_node_t;
 
@@ -133,6 +148,8 @@ typedef struct shm_object {
     uint64_t* phys_pages;
     uint64_t  page_count;
     uint64_t  size;
+    uint32_t owner_table_index;
+    uint32_t owner_dead;
     shm_allow_node_t* allow_list;
     shm_map_node_t*   map_list;
     struct shm_object* next;
@@ -317,6 +334,9 @@ void ipc_cleanup_process(process_t* proc);
 // -------------------------
 
 void shm_init();
+extern uint64_t shm_dead_page_phys;
+void shm_table_process_init(process_t* proc);
+void shm_table_process_destroy(process_t* proc);
 shm_object_t* shm_find_by_id(uint64_t id);
 void shm_add(shm_object_t* obj);
 void shm_remove(shm_object_t* obj);

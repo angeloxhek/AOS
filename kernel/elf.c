@@ -198,8 +198,9 @@ void load_elf_raw(char* name, uint8_t* raw_data, uint64_t file_size, elf_load_re
             kernel_free(result->driver_info);
             result->driver_info = 0;
         }
-        // При ошибке разбора ELF процесс уже выделен (PML4, PEB), но не
+        // При ошибке разбора ELF процесс уже выделен (PML4, PEB и SHM table), но не
         // будет запущен — освобождаем его ресурсы.
+        shm_cleanup_process(proc);
         hal_destroy_address_space(proc);
         kernel_free(proc);
     }

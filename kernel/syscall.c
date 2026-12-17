@@ -453,6 +453,23 @@ void generic_syscall_handler(syscall_args_t* args) {
             }
 
             hal_copy_address_space(parent->page_directory, child->page_directory);
+            // Copying the parent's user pages also copied its PEB/table backing.
+            // Rebind these per-process metadata pages to the child's allocations.
+            uint64_t copied_peb = hal_get_phys((uint64_t)child->page_directory, PEB_VIRT_ADDR);
+            uint64_t copied_table = hal_get_phys((uint64_t)child->page_directory, 0x600000000000ULL);
+            if (!hal_map_page_in_space((uint64_t)child->page_directory, PEB_VIRT_ADDR,
+                                       child->peb_phys_page, 0x5) ||
+                !hal_map_page_in_space((uint64_t)child->page_directory, 0x600000000000ULL,
+                                       child->shm_table_phys_page, 0x5)) {
+                shm_cleanup_process(child);
+                hal_destroy_address_space(child);
+                kernel_free(child);
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
+            if (copied_peb && copied_peb != child->peb_phys_page) pmm_free_block(copied_peb);
+            if (copied_table && copied_table != child->shm_table_phys_page) pmm_free_block(copied_table);
+            hal_flush_tlb();
 
             thread_t* child_thread = create_thread_core((uint64_t)child->page_directory, child, THREAD_BLOCKED);
             if (!child_thread) {
@@ -529,7 +546,20 @@ void generic_syscall_handler(syscall_args_t* args) {
             kernel_memcpy(k_data, kargs.data, kargs.size);
             
             process_t* proc = current_thread->owner;
-            
+            uint64_t replacement_peb = pmm_alloc_block();
+            if (!replacement_peb) {
+                kernel_free(k_data);
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
+            void* old_peb_virt = temp_map(proc->peb_phys_page);
+            void* new_peb_virt = temp_map(replacement_peb);
+            kernel_memcpy(new_peb_virt, old_peb_virt, PAGE_SIZE);
+            temp_unmap(new_peb_virt);
+            temp_unmap(old_peb_virt);
+            proc->peb_phys_page = replacement_peb;
+
+            shm_cleanup_process(proc);
             hal_destroy_address_space(proc);
 
             proc->page_directory = hal_create_address_space();
@@ -537,6 +567,19 @@ void generic_syscall_handler(syscall_args_t* args) {
                 kill_thread(current_thread, -1);
                 schedule();
                 kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC address-space failure");
+            }
+            if (!hal_map_page_in_space((uint64_t)proc->page_directory, PEB_VIRT_ADDR,
+                                       proc->peb_phys_page, 0x5)) {
+                kill_thread(current_thread, -1);
+                schedule();
+                kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC PEB mapping failure");
+            }
+            proc->next_shm_vaddr = 0x600000000000ULL;
+            shm_table_process_init(proc);
+            if (!proc->shm_table_phys_page) {
+                kill_thread(current_thread, -1);
+                schedule();
+                kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC SHM table failure");
             }
             
             elf_load_result_t elf;
