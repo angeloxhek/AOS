@@ -147,6 +147,9 @@ thread_t* create_kernel_thread(void (*entry)(void), thread_state_t state) {
 }
 
 void schedule() {
+    kassert(KGUARD_DETECT, "Scheduler core state is incomplete",
+            !current_thread || !ready_queue || !idle_thread_ptr,
+            current_thread, ready_queue, idle_thread_ptr);
 	uint64_t irq = hal_irq_save();
     if (ready_queue) {
         thread_t* t = ready_queue;
@@ -192,6 +195,9 @@ void schedule() {
     if (!next) {
         next = idle_thread_ptr;
     }
+    kassert(KGUARD_DETECT, "Scheduler selected a thread outside the ready set",
+            !next || !next->owner || !next->next,
+            next, next ? next->owner : 0, next ? next->next : 0);
 
     if (next == prev) {
 		hal_irq_restore(irq);
