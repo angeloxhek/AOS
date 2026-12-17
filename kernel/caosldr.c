@@ -454,9 +454,20 @@ void kernel_free(void* ptr) {
     
     malloc_header_t* header = (malloc_header_t*)((uint8_t*)ptr - sizeof(malloc_header_t));
     malloc_header_t* current = free_list_start;
-    while (current && current != header) current = current->next;
+    uint64_t max_headers = malloc_initialized && heap_current_limit >= HAL_HEAP_START + sizeof(malloc_header_t)
+        ? (heap_current_limit - HAL_HEAP_START) / sizeof(malloc_header_t) + 1 : 0;
+    uint64_t steps = 0;
+    while (current && current != header && steps < max_headers) {
+        kassert(MEMORY_ERROR, "Corrupt kernel heap free-list node",
+                (uint64_t)current < HAL_HEAP_START ||
+                (uint64_t)current > heap_current_limit - sizeof(malloc_header_t) ||
+                current->size > heap_current_limit - (uint64_t)current - sizeof(malloc_header_t),
+                current, current->size, heap_current_limit, steps);
+        current = current->next;
+        steps++;
+    }
     kassert(MEMORY_ERROR, "Free pointer is not an allocated heap block",
-            !malloc_initialized || !current || current->is_free ||
+            !malloc_initialized || !current || current != header || current->is_free ||
             (uint64_t)current < HAL_HEAP_START ||
             (uint64_t)current > heap_current_limit - sizeof(malloc_header_t) ||
             current->size > heap_current_limit - (uint64_t)current - sizeof(malloc_header_t),
