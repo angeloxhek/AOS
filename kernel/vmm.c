@@ -62,9 +62,21 @@ void process_map_memory(process_t* proc, uint64_t virt, uint64_t size) {
 
     hal_set_current_address_space((uint64_t)proc->page_directory);
 
-    for (uint64_t i = 0; i < size; i += 4096) {
+    uint64_t mapped_pages = 0;
+    for (uint64_t i = 0; i < size; i += PAGE_SIZE) {
         uint64_t phys = pmm_alloc_block();
+        if (!phys) {
+            for (uint64_t j = 0; j < mapped_pages; j++) {
+                uint64_t page_virt = virt + j * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys((uint64_t)proc->page_directory, page_virt);
+                hal_unmap_page(page_virt);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
+            hal_set_current_address_space(old_space);
+            return;
+        }
         hal_map_page(virt + i, phys, 0x7);
+        mapped_pages++;
     }
 
     hal_set_current_address_space(old_space);

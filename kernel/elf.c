@@ -7,6 +7,7 @@
 void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, elf_load_result_t* result) {
     kassert(KGUARD_DETECT, "ELF loader missing kernel-owned process/result",
             !proc || !result, proc, result, raw_data);
+    result->driver_info = 0;
     if (!raw_data) {
         result->result = ELF_RESULT_INVALID;
         return;
@@ -70,7 +71,11 @@ void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, e
                         result->result = ELF_RESULT_INVALID;
                         return;
                     }
-                    hal_map_page_in_space((uint64_t)proc->page_directory, curr_virt, phys, 0x7);
+                    if (!hal_map_page_in_space((uint64_t)proc->page_directory, curr_virt, phys, 0x7)) {
+                        pmm_free_block(phys);
+                        result->result = ELF_RESULT_INVALID;
+                        return;
+                    }
 					ptr = temp_map(phys);
 					kernel_memset(ptr, 0, 4096);
                 }
@@ -189,6 +194,10 @@ void load_elf_raw(char* name, uint8_t* raw_data, uint64_t file_size, elf_load_re
     }
     load_elf_raw_proc(proc, raw_data, file_size, result);
     if (result->result != ELF_RESULT_OK) {
+        if (result->driver_info) {
+            kernel_free(result->driver_info);
+            result->driver_info = 0;
+        }
         // При ошибке разбора ELF процесс уже выделен (PML4, PEB), но не
         // будет запущен — освобождаем его ресурсы.
         hal_destroy_address_space(proc);
@@ -275,8 +284,12 @@ startup_info_t* prepare_child_startup_info(process_t* proc, startup_info_t* user
     uint64_t phys = pmm_alloc_block();
     if (!phys) { kernel_free(k_info); return 0; }
 
-    hal_map_page_in_space((uint64_t)proc->page_directory, child_virt_addr, phys, 0x7);
-    
+    if (!hal_map_page_in_space((uint64_t)proc->page_directory, child_virt_addr, phys, 0x7)) {
+        pmm_free_block(phys);
+        kernel_free(k_info);
+        return 0;
+    }
+
     void* kvirt = temp_map(phys);
     kernel_memset(kvirt, 0, 4096);
 
@@ -304,8 +317,11 @@ startup_info_t* prepare_child_startup_info_kernel(process_t* proc, startup_info_
     uint64_t phys = pmm_alloc_block();
     if (!phys) return 0;
 
-    hal_map_page_in_space((uint64_t)proc->page_directory, child_virt_addr, phys, 0x7);
-    
+    if (!hal_map_page_in_space((uint64_t)proc->page_directory, child_virt_addr, phys, 0x7)) {
+        pmm_free_block(phys);
+        return 0;
+    }
+
     void* kvirt = temp_map(phys);
     kernel_memset(kvirt, 0, 4096);
 
@@ -329,13 +345,32 @@ int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg
     uint64_t user_stack_virt = 0x0000700000000000;
     uint64_t stack_pages = 8;
 
-    for (uint64_t i = 0; i < stack_pages; i++) {
+    uint64_t mapped_stack_pages = 0;
+    for (; mapped_stack_pages < stack_pages; mapped_stack_pages++) {
         uint64_t phys_page = pmm_alloc_block();
-        if (phys_page == 0) return -1;
-        hal_map_page_in_space((uint64_t)res->proc->page_directory, 
-                              user_stack_virt - (i * 4096), phys_page, 0x7);
+        if (phys_page == 0) {
+            for (uint64_t i = 0; i < mapped_stack_pages; i++) {
+                uint64_t virt = user_stack_virt - i * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys((uint64_t)res->proc->page_directory, virt);
+                hal_map_page_in_space((uint64_t)res->proc->page_directory, virt, 0, 0);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
+            return -1;
+        }
+        if (!hal_map_page_in_space((uint64_t)res->proc->page_directory,
+                                   user_stack_virt - mapped_stack_pages * PAGE_SIZE,
+                                   phys_page, 0x7)) {
+            pmm_free_block(phys_page);
+            for (uint64_t i = 0; i < mapped_stack_pages; i++) {
+                uint64_t virt = user_stack_virt - i * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys((uint64_t)res->proc->page_directory, virt);
+                hal_map_page_in_space((uint64_t)res->proc->page_directory, virt, 0, 0);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
+            return -1;
+        }
         void* ptr = temp_map(phys_page);
-        kernel_memset(ptr, 0, 4096);
+        kernel_memset(ptr, 0, PAGE_SIZE);
         temp_unmap(ptr);
     }
     uint64_t user_rsp = user_stack_virt + 4096;
@@ -354,26 +389,35 @@ int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg
             info_addr = prepare_child_startup_info_kernel(res->proc, info);
         }
     }
-	
-    if (res->is_driver && res->driver_info) {
-		uint16_t temp_ports[ALLOWED_PORTS_MAX];
-        for (int i = 0; i < ALLOWED_PORTS_MAX; i++) {
-            temp_ports[i] = res->driver_info->allowed_ports[i]; 
+
+    thread_t* main_thread = create_user_thread(res->entry_point, user_rsp,
+                                               (uint64_t)res->proc->page_directory,
+                                               res->proc, initial_state,
+                                               (uint64_t)info_addr, arg2);
+    if (!main_thread) {
+        for (uint64_t i = 0; i < mapped_stack_pages; i++) {
+            uint64_t virt = user_stack_virt - i * PAGE_SIZE;
+            uint64_t allocated_phys = hal_get_phys((uint64_t)res->proc->page_directory, virt);
+            hal_map_page_in_space((uint64_t)res->proc->page_directory, virt, 0, 0);
+            if (allocated_phys) pmm_free_block(allocated_phys);
         }
-		const char* drv_name = res->driver_info->name;
-        if (drv_name[0] == '\0') {
-            drv_name = 0;
-        }
-        register_driver(
-            res->driver_info->type, 
-            drv_name,
-            res->driver_info->requested_perms, 
-            temp_ports,
-			res->proc
-        );
+        return -1;
     }
-    
-    res->proc->main_thread = create_user_thread(res->entry_point, user_rsp, (uint64_t)res->proc->page_directory, res->proc, initial_state, (uint64_t)info_addr, arg2);
-	
+    res->proc->main_thread = main_thread;
+
+    if (res->is_driver && res->driver_info) {
+        uint16_t temp_ports[ALLOWED_PORTS_MAX];
+        for (int i = 0; i < ALLOWED_PORTS_MAX; i++) {
+            temp_ports[i] = res->driver_info->allowed_ports[i];
+        }
+        const char* drv_name = res->driver_info->name;
+        if (drv_name[0] == '\0') drv_name = 0;
+        register_driver(res->driver_info->type, drv_name,
+                        res->driver_info->requested_perms, temp_ports, res->proc);
+    }
+    if (res->driver_info) {
+        kernel_free(res->driver_info);
+        res->driver_info = 0;
+    }
     return 0;
 }

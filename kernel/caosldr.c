@@ -504,7 +504,13 @@ process_t* create_process(const char* name) {
 		return 0;
 	}
 
-	hal_map_page_in_space((uint64_t)new_proc->page_directory, PEB_VIRT_ADDR, new_proc->peb_phys_page, 0x5);
+    if (!hal_map_page_in_space((uint64_t)new_proc->page_directory, PEB_VIRT_ADDR,
+                               new_proc->peb_phys_page, 0x5)) {
+        pmm_free_block(new_proc->peb_phys_page);
+        hal_destroy_address_space(new_proc);
+        kernel_free(new_proc);
+        return 0;
+    }
 
 	void* kvirt = temp_map(new_proc->peb_phys_page);
 	kernel_memset(kvirt, 0, 4096);
@@ -753,6 +759,7 @@ void kernel_main(boot_info_t* boot_info) {
     
 	void* initrd_vaddr = (void*)boot_info->initrd_addr;
     elf_load_result_t* driver = (elf_load_result_t*)kernel_malloc(sizeof(elf_load_result_t));
+    if (!driver) kernel_error(MEMORY_ERROR, 0, 0, 0, 0);
     uint8_t* file_buf;
 	uint64_t file_size;
 	driver_type_t dt;
@@ -768,7 +775,7 @@ void kernel_main(boot_info_t* boot_info) {
     kernel_free(file_buf);
     
     if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
-    start_elf_process(driver, 0, 0);
+    if (start_elf_process(driver, 0, 0) != 0) goto load_elf_error;
 
     // --- VFS Driver ---
     kprint("VFS driver..\n");
@@ -781,7 +788,7 @@ void kernel_main(boot_info_t* boot_info) {
     kernel_free(file_buf);
     
     if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
-    start_elf_process(driver, 0, 0);
+    if (start_elf_process(driver, 0, 0) != 0) goto load_elf_error;
 
     // --- INIT Driver ---
     kprint("Init driver..\n");
@@ -794,9 +801,10 @@ void kernel_main(boot_info_t* boot_info) {
     kernel_free(file_buf);
     
     if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
-    start_elf_process(driver, 0, 0);
-	
-    kprint("Stage 2 completed!\n");
+    if (start_elf_process(driver, 0, 0) != 0) goto load_elf_error;
+
+	kprint("Stage 2 completed!\n");
+    kernel_free(driver);
     
 	hal_disable_interrupts();
     kill_thread(current_thread, 0);

@@ -78,7 +78,31 @@ thread_t* create_thread_core(uint64_t root_phys, process_t* owner, thread_state_
     return t;
 }
 
+static void discard_unstarted_thread(thread_t* t) {
+    uint64_t irq = hal_irq_save();
+    if (ready_queue == t && t->next == t) {
+        ready_queue = 0;
+    } else if (ready_queue) {
+        thread_t* prev = ready_queue;
+        while (prev->next != t && prev->next != ready_queue) prev = prev->next;
+        if (prev->next == t) {
+            prev->next = t->next;
+            if (ready_queue == t) ready_queue = t->next;
+        }
+    }
+    kassert(KGUARD_DETECT, "Discarding thread with invalid owner count",
+            !t->owner || t->owner->active_threads == 0,
+            t, t->owner, t->owner ? t->owner->active_threads : 0);
+    t->owner->active_threads--;
+    if (t->stack_base && t->stack_base != (uint64_t)kernel_stack) {
+        kernel_free((void*)t->stack_base);
+    }
+    kernel_free(t);
+    hal_irq_restore(irq);
+}
+
 thread_t* create_user_thread(uint64_t entry_point, uint64_t user_stack, uint64_t cr3_phys, process_t* proc, thread_state_t state, uint64_t arg1, uint64_t arg2) {
+    if (!proc || !proc->page_directory || proc->tls_mem_size > UINT64_MAX - 0x30 - (PAGE_SIZE - 1)) return 0;
     uint64_t irq = hal_irq_save();
     thread_t* t = create_thread_core(cr3_phys, proc, state);
 	
@@ -93,9 +117,33 @@ thread_t* create_user_thread(uint64_t entry_point, uint64_t user_stack, uint64_t
     uint64_t alloc_pages = (total_tls_size + 4096 - 1) / 4096;
     uint64_t tls_virt = HAL_USER_TLS_BASE;
 
-    for (uint64_t i = 0; i < alloc_pages * 4096; i += 4096) {
+    uint64_t mapped_tls_pages = 0;
+    for (; mapped_tls_pages < alloc_pages; mapped_tls_pages++) {
         uint64_t phys = pmm_alloc_block();
-        hal_map_page_in_space(cr3_phys, tls_virt + i, phys, 0x7); // PRESENT | WRITE | USER
+        if (!phys) {
+            for (uint64_t j = 0; j < mapped_tls_pages; j++) {
+                uint64_t virt = tls_virt + j * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys(cr3_phys, virt);
+                hal_map_page_in_space(cr3_phys, virt, 0, 0);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
+            discard_unstarted_thread(t);
+            hal_irq_restore(irq);
+            return 0;
+        }
+        if (!hal_map_page_in_space(cr3_phys, tls_virt + mapped_tls_pages * PAGE_SIZE,
+                                   phys, 0x7)) {
+            pmm_free_block(phys);
+            for (uint64_t j = 0; j < mapped_tls_pages; j++) {
+                uint64_t virt = tls_virt + j * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys(cr3_phys, virt);
+                hal_map_page_in_space(cr3_phys, virt, 0, 0);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
+            discard_unstarted_thread(t);
+            hal_irq_restore(irq);
+            return 0;
+        }
     }
 
     uint64_t old_space = hal_get_current_address_space();

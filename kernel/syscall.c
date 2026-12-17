@@ -165,11 +165,29 @@ void generic_syscall_handler(syscall_args_t* args) {
                 for (uint64_t i = 0; i < pages_needed; i++) {
                     uint64_t phys_addr = pmm_alloc_block();
                     if (!phys_addr) {
+                        for (uint64_t j = 0; j < i; j++) {
+                            uint64_t virt = old_page_limit + j * PAGE_SIZE;
+                            uint64_t allocated_phys = hal_get_phys((uint64_t)proc->page_directory, virt);
+                            hal_map_page_in_space((uint64_t)proc->page_directory, virt, 0, 0);
+                            if (allocated_phys) pmm_free_block(allocated_phys);
+                        }
                         args->ret = SYS_RES_KERNEL_ERR;
                         hal_irq_restore(irq);
                         return;
                     }
-                    hal_map_page_in_space((uint64_t)proc->page_directory, old_page_limit + (i * 4096), phys_addr, 0x7);
+                    if (!hal_map_page_in_space((uint64_t)proc->page_directory,
+                                               old_page_limit + i * PAGE_SIZE, phys_addr, 0x7)) {
+                        pmm_free_block(phys_addr);
+                        for (uint64_t j = 0; j < i; j++) {
+                            uint64_t virt = old_page_limit + j * PAGE_SIZE;
+                            uint64_t allocated_phys = hal_get_phys((uint64_t)proc->page_directory, virt);
+                            hal_map_page_in_space((uint64_t)proc->page_directory, virt, 0, 0);
+                            if (allocated_phys) pmm_free_block(allocated_phys);
+                        }
+                        args->ret = SYS_RES_KERNEL_ERR;
+                        hal_irq_restore(irq);
+                        return;
+                    }
                     void* ptr = temp_map(phys_addr);
                     kernel_memset(ptr, 0, 4096);
                     temp_unmap(ptr);
@@ -406,7 +424,16 @@ void generic_syscall_handler(syscall_args_t* args) {
             
             kernel_free(k_data);
             
-            if (elf.result != ELF_RESULT_OK || start_elf_process(&elf, kargs.info, kargs.arg_val) != 0) {
+            if (elf.result != ELF_RESULT_OK) {
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
+            if (start_elf_process(&elf, kargs.info, kargs.arg_val) != 0) {
+                if (elf.driver_info) kernel_free(elf.driver_info);
+                ipc_cleanup_process(elf.proc);
+                shm_cleanup_process(elf.proc);
+                hal_destroy_address_space(elf.proc);
+                kernel_free(elf.proc);
                 args->ret = SYS_RES_KERNEL_ERR;
                 break;
             }
@@ -429,6 +456,8 @@ void generic_syscall_handler(syscall_args_t* args) {
 
             thread_t* child_thread = create_thread_core((uint64_t)child->page_directory, child, THREAD_BLOCKED);
             if (!child_thread) {
+                hal_destroy_address_space(child);
+                kernel_free(child);
                 args->ret = SYS_RES_KERNEL_ERR;
                 break;
             }
@@ -512,8 +541,12 @@ void generic_syscall_handler(syscall_args_t* args) {
             
             elf_load_result_t elf;
             load_elf_raw_proc(proc, k_data, kargs.size, &elf);
-            
-            kernel_free(k_data); 
+
+            kernel_free(k_data);
+            if (elf.driver_info) {
+                kernel_free(elf.driver_info);
+                elf.driver_info = 0;
+            }
             
             if (elf.result != ELF_RESULT_OK) {
                 kill_thread(current_thread, -1);
@@ -534,10 +567,16 @@ void generic_syscall_handler(syscall_args_t* args) {
                 uint64_t phys_page = pmm_alloc_block();
                 if (phys_page == 0) {
                     kill_thread(current_thread, -1);
-                    args->ret = SYS_RES_KERNEL_ERR;
-                    break;
+                    schedule();
+                    kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC stack OOM");
                 }
-                hal_map_page_in_space((uint64_t)proc->page_directory, user_stack_virt - (i * 4096), phys_page, 0x7);
+                if (!hal_map_page_in_space((uint64_t)proc->page_directory,
+                                           user_stack_virt - i * PAGE_SIZE, phys_page, 0x7)) {
+                    pmm_free_block(phys_page);
+                    kill_thread(current_thread, -1);
+                    schedule();
+                    kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC stack mapping failure");
+                }
                 void* ptr = temp_map(phys_page);
                 kernel_memset(ptr, 0, 4096);
                 temp_unmap(ptr);

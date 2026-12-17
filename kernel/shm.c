@@ -83,13 +83,20 @@ uint64_t shm_alloc(uint64_t size_bytes, uint64_t* out_vaddr) {
     }
 
     uint64_t my_vaddr = current_thread->owner->next_shm_vaddr;
-    current_thread->owner->next_shm_vaddr += (page_count * 4096);
-    obj->owner_vaddr = my_vaddr;
-
-    for (uint64_t i = 0; i < page_count; i++) {
-        hal_map_page_in_space((uint64_t)current_thread->owner->page_directory, my_vaddr + (i * 4096), obj->phys_pages[i], 0x207);
+    uint64_t mapped_pages = 0;
+    for (; mapped_pages < page_count; mapped_pages++) {
+        if (!hal_map_page_in_space((uint64_t)current_thread->owner->page_directory,
+                                   my_vaddr + mapped_pages * PAGE_SIZE,
+                                   obj->phys_pages[mapped_pages], 0x207)) {
+            for (uint64_t j = 0; j < mapped_pages; j++) {
+                hal_map_page_in_space((uint64_t)current_thread->owner->page_directory,
+                                      my_vaddr + j * PAGE_SIZE, 0, 0);
+            }
+            goto oom_cleanup;
+        }
     }
-
+    current_thread->owner->next_shm_vaddr += page_count * PAGE_SIZE;
+    obj->owner_vaddr = my_vaddr;
     hal_flush_tlb();
 
     *out_vaddr = my_vaddr;
@@ -139,12 +146,20 @@ uint64_t shm_map(uint64_t shm_id) {
     shm_map_node_t* mn = (shm_map_node_t*)kernel_malloc(sizeof(shm_map_node_t));
     if (!mn) return 0;
 
-    current_thread->owner->next_shm_vaddr += (obj->page_count * 4096);
-
-    for (uint64_t i = 0; i < obj->page_count; i++) {
-        hal_map_page_in_space((uint64_t)current_thread->owner->page_directory, target_vaddr + (i * 4096), obj->phys_pages[i], 0x207);
+    uint64_t mapped_pages = 0;
+    for (; mapped_pages < obj->page_count; mapped_pages++) {
+        if (!hal_map_page_in_space((uint64_t)current_thread->owner->page_directory,
+                                   target_vaddr + mapped_pages * PAGE_SIZE,
+                                   obj->phys_pages[mapped_pages], 0x207)) {
+            for (uint64_t j = 0; j < mapped_pages; j++) {
+                hal_map_page_in_space((uint64_t)current_thread->owner->page_directory,
+                                      target_vaddr + j * PAGE_SIZE, 0, 0);
+            }
+            kernel_free(mn);
+            return 0;
+        }
     }
-
+    current_thread->owner->next_shm_vaddr += obj->page_count * PAGE_SIZE;
     hal_flush_tlb();
 
     mn->pid = current_thread->owner->id;
