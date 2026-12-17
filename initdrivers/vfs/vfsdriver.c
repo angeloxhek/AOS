@@ -11,6 +11,7 @@
 #include <aos/syscalls.h>
 #include <aos/sysinfo.h>
 #include <aos/process.h>
+#include "../../include/aos/shm_table.h"
 
 #include <vfs/fs_interface.h>
 #include <vfs/disk_interface.h>
@@ -1530,13 +1531,10 @@ void handle_vfs_request(message_t* in) {
             // Один сектор устройства — 512 байт, а буфер шм-для-раздела
             // может оказаться меньше: иначе block_read()/block_write()
             // перепишут память за выделенной областью.
-            if (count > UINT64_MAX / 512 || count * 512 > shm_get_size(shm_id)) {
-                out.param1 = VFS_ERR_UNKNOWN;
-                break;
-            }
-            
             void* buf = shm_map(shm_id);
-            if (!buf) {
+            aos_shm_desc_t* shm_desc = aos_peb_find_shm(shm_id);
+            if (!buf || count > UINT64_MAX / 512 || !shm_desc || !shm_desc->active ||
+                count * 512 > shm_desc->size) {
                 out.param1 = VFS_ERR_UNKNOWN;
                 break;
             }
@@ -1561,13 +1559,10 @@ void handle_vfs_request(message_t* in) {
                 out.param1 = VFS_ERR_NOTFOUND;
                 break;
             }
-            if (count > UINT64_MAX / 512 || count * 512 > shm_get_size(shm_id)) {
-                out.param1 = VFS_ERR_UNKNOWN;
-                break;
-            }
-            
             void* buf = shm_map(shm_id);
-            if (!buf) {
+            aos_shm_desc_t* shm_desc = aos_peb_find_shm(shm_id);
+            if (!buf || count > UINT64_MAX / 512 || !shm_desc || !shm_desc->active ||
+                count * 512 > shm_desc->size) {
                 out.param1 = VFS_ERR_UNKNOWN;
                 break;
             }
