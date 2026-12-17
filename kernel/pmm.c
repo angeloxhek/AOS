@@ -58,16 +58,9 @@ uint64_t pmm_alloc_block() {
 }
 
 void pmm_free_block(uint64_t p_addr) {
+	if (!p_addr) return;
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&pmm_lock);
-    // Адрес 0 означает «не выделено»: его нельзя возвращать в пул,
-    // иначе бит нулевой страницы станет свободным и её можно будет
-    // выделить как таблицу страниц.
-    if (!p_addr) {
-        spinlock_release(&pmm_lock);
-        hal_irq_restore(irq);
-        return;
-    }
     uint64_t frame = p_addr / BLOCK_SIZE;
     // Защита от двойного освобождения и от случайных адресов: сброс
     // бита уже не занятого кадра даёт «освобождённую» память, которая
