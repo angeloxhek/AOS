@@ -76,6 +76,8 @@ void pmm_free_block(uint64_t p_addr) {
         hal_irq_restore(irq);
         return;
     }
+    kassert(KGUARD_DETECT, "PMM used-block counter underflow during frame free",
+            used_blocks == 0, frame, used_blocks);
     mmap_unset(frame);
     used_blocks--;
     spinlock_release(&pmm_lock);
@@ -87,6 +89,8 @@ void pmm_init_region(uint64_t base, uint64_t size) {
     uint64_t blocks = size / BLOCK_SIZE;
     for (; blocks > 0; blocks--, align++) {
         if (mmap_test(align)) {
+            kassert(KGUARD_DETECT, "PMM used-block counter underflow during region init",
+                    used_blocks == 0, align, used_blocks);
             mmap_unset(align);
             used_blocks--;
         }
@@ -98,6 +102,8 @@ void pmm_deinit_region(uint64_t base, uint64_t size) {
     uint64_t blocks = size / BLOCK_SIZE;
     for (; blocks > 0; blocks--, align++) {
         if (!mmap_test(align)) {
+            kassert(KGUARD_DETECT, "PMM used-block counter overflow during region teardown",
+                    used_blocks >= max_blocks, align, used_blocks, max_blocks);
             mmap_set(align);
             used_blocks++;
         }

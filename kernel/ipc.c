@@ -125,9 +125,10 @@ static int __ipc_pop_msg(message_t* out_msg) {
     if (current_thread->owner->peb_phys_page != 0) {
         void* kvirt = temp_map(current_thread->owner->peb_phys_page);
         aos_peb_t* peb = (aos_peb_t*)kvirt;
-
-        if (peb->pending_msgs > 0)
-            peb->pending_msgs--;
+        kassert(KGUARD_DETECT, "IPC queue and PEB message count disagree",
+                peb->pending_msgs == 0, current_thread->owner,
+                current_thread->owner->msg_queue_head, peb->pending_msgs);
+        peb->pending_msgs--;
 
         temp_unmap(kvirt);
     }
