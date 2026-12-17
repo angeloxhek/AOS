@@ -507,8 +507,7 @@ void generic_syscall_handler(syscall_args_t* args) {
             if (!proc->page_directory) {
                 kill_thread(current_thread, -1);
                 schedule();
-                args->ret = SYS_RES_KERNEL_ERR;
-                break;
+                kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC address-space failure");
             }
             
             elf_load_result_t elf;
@@ -519,8 +518,8 @@ void generic_syscall_handler(syscall_args_t* args) {
             if (elf.result != ELF_RESULT_OK) {
                 kill_thread(current_thread, -1);
                 schedule();
-                args->ret = SYS_RES_KERNEL_ERR;
-                break;
+                kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC ELF failure",
+                              elf.result, current_thread, proc);
             }
             
             uint64_t info_addr = 0;

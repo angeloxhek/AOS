@@ -5,6 +5,8 @@
 // -------------------------
 
 void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, elf_load_result_t* result) {
+    kassert(KGUARD_DETECT, "ELF loader missing kernel-owned process/result",
+            !proc || !result, proc, result, raw_data);
     if (!raw_data) {
         result->result = ELF_RESULT_INVALID;
         return;
@@ -260,6 +262,8 @@ int startup_info_args_copy(startup_info_t* k_info, startup_info_t* child_info, v
 }
 
 startup_info_t* prepare_child_startup_info(process_t* proc, startup_info_t* user_info_ptr) {
+    kassert(KGUARD_DETECT, "Preparing child startup info without process root",
+            !proc || !proc->page_directory, proc, proc ? proc->page_directory : 0);
     if (!hal_is_valid_user_pointer(user_info_ptr) ||
         !hal_is_valid_user_pointer((char*)user_info_ptr + sizeof(startup_info_t) - 1)) return 0;
 
@@ -293,6 +297,9 @@ startup_info_t* prepare_child_startup_info(process_t* proc, startup_info_t* user
 }
 
 startup_info_t* prepare_child_startup_info_kernel(process_t* proc, startup_info_t* k_info) {
+    kassert(KGUARD_DETECT, "Preparing kernel startup info without process/input",
+            !proc || !proc->page_directory || !k_info,
+            proc, proc ? proc->page_directory : 0, k_info);
     uint64_t child_virt_addr = 0x00007FFFF0000000;
     uint64_t phys = pmm_alloc_block();
     if (!phys) return 0;
@@ -315,7 +322,10 @@ startup_info_t* prepare_child_startup_info_kernel(process_t* proc, startup_info_
 }
 
 int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg2) {
-	if (!res || !res->proc) return -1;
+    kguard_if ("ELF start missing process result", !res || !res->proc,
+               res, res ? res->proc : 0) {
+        return -1;
+    } else {}
     uint64_t user_stack_virt = 0x0000700000000000;
     uint64_t stack_pages = 8;
 
