@@ -142,8 +142,6 @@ static uint64_t get_or_alloc_table(uint64_t parent_phys, int index, int flags, i
             !parent_phys || index < 0 || index >= 512,
             parent_phys, index, flags);
     uint64_t* parent_virt = (uint64_t*)temp_map(parent_phys);
-    kassert(KGUARD_DETECT, "Unable to map page-table parent", !parent_virt,
-            parent_phys, index);
     if (!(parent_virt[index] & 0x1)) {
         if (!alloc) {
             temp_unmap(parent_virt);

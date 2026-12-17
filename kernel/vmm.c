@@ -26,9 +26,7 @@ void* temp_map(uint64_t phys_addr) {
     spinlock_release(&temp_lock);
     hal_irq_restore(irq);
 
-    if (bit == -1) {
-        kernel_error(0x5, 0x2, 0, 0, 0);
-    }
+    kassert(MEMORY_ERROR, "Out of temporary mapping slots", bit == -1, phys_addr, TEMP_PAGES_COUNT);
 
     uint64_t virt_addr = TEMP_PAGE_VIRT + (bit * 4096ULL);
 
