@@ -138,7 +138,12 @@ uint64_t* hal_create_address_space(void) {
 }
 
 static uint64_t get_or_alloc_table(uint64_t parent_phys, int index, int flags) {
+    kassert(KGUARD_DETECT, "Invalid page-table parent or index",
+            !parent_phys || index < 0 || index >= 512,
+            parent_phys, index, flags);
     uint64_t* parent_virt = (uint64_t*)temp_map(parent_phys);
+    kassert(KGUARD_DETECT, "Unable to map page-table parent", !parent_virt,
+            parent_phys, index);
     if (!(parent_virt[index] & 0x1)) {
         uint64_t new_table_phys = pmm_alloc_block();
         if (!new_table_phys) {
@@ -156,6 +161,8 @@ static uint64_t get_or_alloc_table(uint64_t parent_phys, int index, int flags) {
 }
 
 void hal_map_page_in_space(uint64_t space_root_phys, uint64_t virt, uint64_t phys, uint64_t flags) {
+    kassert(KGUARD_DETECT, "Mapping page without address-space root",
+            !space_root_phys, virt, phys, flags);
     int pml4_idx = (virt >> 39) & 0x1FF;
     int pdp_idx  = (virt >> 30) & 0x1FF;
     int pd_idx   = (virt >> 21) & 0x1FF;

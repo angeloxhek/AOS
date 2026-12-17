@@ -5,14 +5,20 @@
 // --------------------------
 
 void mmap_set(uint64_t bit) {
+    kassert(KGUARD_DETECT, "PMM bitmap set outside initialized range",
+            !bitmap || bit >= max_blocks, bitmap, bit, max_blocks);
     bitmap[bit / 64] |= (1ULL << (bit % 64));
 }
 
 void mmap_unset(uint64_t bit) {
+    kassert(KGUARD_DETECT, "PMM bitmap clear outside initialized range",
+            !bitmap || bit >= max_blocks, bitmap, bit, max_blocks);
     bitmap[bit / 64] &= ~(1ULL << (bit % 64));
 }
 
 int mmap_test(uint64_t bit) {
+    kassert(KGUARD_DETECT, "PMM bitmap test outside initialized range",
+            !bitmap || bit >= max_blocks, bitmap, bit, max_blocks);
     return (bitmap[bit / 64] & (1ULL << (bit % 64))) != 0;
 }
 
