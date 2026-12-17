@@ -176,6 +176,10 @@ uint64_t hal_get_pmm_bitmap_addr(void) {
     return KERNEL_BASE + 0x800000;
 }
 
+// hal_vm_init() maps the first GiB with 2 MiB entries; the bitmap is
+// placed at physical 8 MiB in that linear mapping.
+#define PMM_MAX_PHYS_ADDRESS (1ULL << 30)
+
 uint64_t hal_get_pmm_address_limit(boot_info_t* boot_info) {
     kassert(BOOT_INFO_INVALID,
             "Invalid mmap desc_size == 0 or map_addr is NULL",
@@ -190,21 +194,34 @@ uint64_t hal_get_pmm_address_limit(boot_info_t* boot_info) {
     while ((uint64_t)mmap_buffer < mmap_end) {
         uint64_t base_addr;
         uint64_t region_size;
+        int is_usable = 0;
         if (boot_info->type == BOOT_TYPE_MBR) {
             e820_entry_t* entry = (e820_entry_t*)mmap_buffer;
             base_addr = entry->base;
             region_size = entry->length;
+            is_usable = entry->type == E820_RAM;
         } else if (boot_info->type == BOOT_TYPE_UEFI) {
             uefi_entry_t* entry = (uefi_entry_t*)mmap_buffer;
             base_addr = entry->phys_start;
-            region_size = entry->page_count * 4096;
+            if (entry->page_count > UINT64_MAX / 4096) {
+                region_size = 0;
+            } else {
+                region_size = entry->page_count * 4096;
+            }
+            is_usable = entry->type == UEFI_CONVENTIONAL;
         } else {
             base_addr = 0;
             region_size = 0;
         }
 
-        if (region_size <= UINT64_MAX - base_addr && base_addr + region_size > address_limit) {
-            address_limit = base_addr + region_size;
+        if (is_usable && region_size <= UINT64_MAX - base_addr) {
+            uint64_t region_end = base_addr + region_size;
+            if (region_end > PMM_MAX_PHYS_ADDRESS) {
+                region_end = PMM_MAX_PHYS_ADDRESS;
+            }
+            if (region_end > address_limit) {
+                address_limit = region_end;
+            }
         }
         mmap_buffer += boot_info->mmap.desc_size;
     }
@@ -262,6 +279,13 @@ void hal_pmm_init_regions(boot_info_t* boot_info) {
                     region_size = (base_addr + region_size) - initrd_end;
                     base_addr = initrd_end;
                 }
+            }
+
+            if (base_addr >= PMM_MAX_PHYS_ADDRESS) {
+                goto next_descriptor;
+            }
+            if (region_size > PMM_MAX_PHYS_ADDRESS - base_addr) {
+                region_size = PMM_MAX_PHYS_ADDRESS - base_addr;
             }
 
             if (region_size >= BLOCK_SIZE) {

@@ -85,18 +85,22 @@ void pmm_free_block(uint64_t p_addr) {
 void pmm_init_region(uint64_t base, uint64_t size) {
     uint64_t align = base / BLOCK_SIZE;
     uint64_t blocks = size / BLOCK_SIZE;
-    for (; blocks > 0; blocks--) {
-        mmap_unset(align++);
-        used_blocks--;
+    for (; blocks > 0; blocks--, align++) {
+        if (mmap_test(align)) {
+            mmap_unset(align);
+            used_blocks--;
+        }
     }
 }
 
 void pmm_deinit_region(uint64_t base, uint64_t size) {
     uint64_t align = base / BLOCK_SIZE;
     uint64_t blocks = size / BLOCK_SIZE;
-    for (; blocks > 0; blocks--) {
-        mmap_set(align++);
-        used_blocks++;
+    for (; blocks > 0; blocks--, align++) {
+        if (!mmap_test(align)) {
+            mmap_set(align);
+            used_blocks++;
+        }
     }
 }
 
