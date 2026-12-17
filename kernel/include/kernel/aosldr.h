@@ -77,6 +77,8 @@ typedef struct process_t {
     msg_node_t*       msg_queue_tail;
 	thread_t* main_thread;
 	uint64_t          ipc_queue_limit;
+    uint64_t          active_threads;
+    uint64_t          zombie_threads;
 } process_t;
 
 typedef struct thread_t {
@@ -308,6 +310,7 @@ int64_t ipc_requeue(message_t* user_msg);
 int64_t ipc_send(apid_t dest_pid, message_t* msg);
 int64_t ipc_try_receive(message_t* out_msg);
 int64_t ipc_receive(message_t* out_msg);
+void ipc_cleanup_process(process_t* proc);
 
 // -------------------------
 //       Shared Memory
@@ -321,6 +324,7 @@ uint64_t shm_alloc(uint64_t size_bytes, uint64_t* out_vaddr);
 int shm_allow(uint64_t shm_id, apid_t target_pid);
 uint64_t shm_map(uint64_t shm_id);
 int shm_free(uint64_t shm_id);
+void shm_cleanup_process(process_t* proc);
 uint64_t shm_get_size(uint64_t shm_id);
 
 

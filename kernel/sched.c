@@ -37,6 +37,7 @@ void init_scheduler() {
     
     kthread->state = 1;
     kthread->owner = &kernel_process;
+    kernel_process.active_threads = 1;
     kthread->next = kthread;
     kthread->tid = thread_count;
     thread_count++;
@@ -64,6 +65,7 @@ thread_t* create_thread_core(uint64_t root_phys, process_t* owner, thread_state_
     t->tid = thread_count;
     thread_count++;
     t->owner = owner;
+    if (owner) owner->active_threads++;
 	t->priority = THREAD_PRIO_NORMAL;
     
     if (ready_queue == 0) {
@@ -216,9 +218,17 @@ void schedule() {
 }
 
 int kill_thread(thread_t* target, int exit_code) {
+    if (!target) return SYS_RES_INVALID;
     if (target->tid == 1) return SYS_RES_NO_PERM;
+    if (target->state == THREAD_ZOMBIE) return SYS_RES_INVALID;
     uint64_t irq = hal_irq_save();
-    
+
+    kassert(KGUARD_DETECT, "Thread/process lifecycle counters are inconsistent",
+            !target->owner || target->owner->active_threads == 0,
+            target, target->owner, target->owner ? target->owner->active_threads : 0);
+    target->owner->active_threads--;
+    target->owner->zombie_threads++;
+    if (target->owner->main_thread == target) target->owner->main_thread = 0;
     target->state = THREAD_ZOMBIE;
     target->exit_code = exit_code;
 

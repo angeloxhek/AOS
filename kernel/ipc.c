@@ -144,6 +144,20 @@ int64_t ipc_try_receive(message_t* out_msg) {
     return res ? SYS_RES_QUEUE_EMPTY : SYS_RES_OK;
 }
 
+void ipc_cleanup_process(process_t* proc) {
+    kassert(KGUARD_DETECT, "IPC cleanup without process", !proc, proc);
+    msg_node_t* node = proc->msg_queue_head;
+    while (node) {
+        msg_node_t* next = node->next;
+        kernel_free(node);
+        node = next;
+    }
+    proc->msg_queue_head = 0;
+    proc->msg_queue_tail = 0;
+    kassert(KGUARD_DETECT, "IPC queue links remain after process cleanup",
+            proc->msg_queue_head || proc->msg_queue_tail, proc, proc->id);
+}
+
 int64_t ipc_receive(message_t* out_msg) {
     while (1) {
         uint64_t irq = hal_irq_save();

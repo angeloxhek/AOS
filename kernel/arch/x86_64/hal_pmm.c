@@ -126,8 +126,9 @@ static void destroy_pdpt(uint64_t pdpt_phys) {
 }
 
 void hal_destroy_address_space(process_t* proc) {
-    kassert(KGUARD_DETECT, "Destroying address space without process root",
-            !proc || !proc->page_directory, proc, proc ? proc->page_directory : 0);
+    kassert(KGUARD_DETECT, "Destroying kernel or rootless process address space",
+            !proc || proc->id == 0 || !proc->page_directory,
+            proc, proc ? proc->id : 0, proc ? proc->page_directory : 0);
     uint64_t* pml4_virt = (uint64_t*)temp_map((uint64_t)proc->page_directory);
     
     for (int i = 0; i < 256; i++) {

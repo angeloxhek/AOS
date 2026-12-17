@@ -489,6 +489,7 @@ process_t* create_process(const char* name) {
     process_t* new_proc = (process_t*)kernel_malloc(sizeof(process_t));
     if (unlikely(!new_proc)) return 0;
     kernel_memset(new_proc, 0, sizeof(process_t));
+    new_proc->id = next_pid++;
     
     new_proc->page_directory = hal_create_address_space();
     if (unlikely(!new_proc->page_directory)) {
@@ -523,7 +524,6 @@ process_t* create_process(const char* name) {
 	new_proc->next_shm_vaddr = 0x600000000000ULL;
 	new_proc->ipc_queue_limit = 256;
 	
-	new_proc->id = next_pid++;
 	new_proc->user.raw = current_thread->owner->user.raw;
 
     return new_proc;
@@ -822,9 +822,28 @@ __attribute__((noreturn)) void idle_thread() {
             if (likely(z->stack_base && z->stack_base != (uint64_t)kernel_stack)) {
                 kernel_free((void*)z->stack_base);
             }
-            if (z->owner && z->owner->main_thread == z && z->owner != &kernel_process) {
-                hal_destroy_address_space(z->owner);
-                kernel_free(z->owner);
+            process_t* owner = z->owner;
+            if (owner) {
+                kassert(KGUARD_DETECT, "Zombie thread missing process reference",
+                        owner->zombie_threads == 0, z, owner, owner->id);
+                owner->zombie_threads--;
+                if (owner != &kernel_process && owner->active_threads == 0 &&
+                    owner->zombie_threads == 0) {
+                    ipc_cleanup_process(owner);
+                    shm_cleanup_process(owner);
+                    driver_info_t** driver_link = &drivers_list_head;
+                    while (*driver_link) {
+                        driver_info_t* driver = *driver_link;
+                        if (driver->process == owner) {
+                            *driver_link = driver->next;
+                            kernel_free(driver);
+                        } else {
+                            driver_link = &driver->next;
+                        }
+                    }
+                    hal_destroy_address_space(owner);
+                    kernel_free(owner);
+                }
             }
             kernel_free(z);
             z = next_z;

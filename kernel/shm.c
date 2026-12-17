@@ -199,6 +199,75 @@ int shm_free(uint64_t shm_id) {
     return 0;
 }
 
+void shm_cleanup_process(process_t* proc) {
+    kassert(KGUARD_DETECT, "Shared-memory cleanup without process", !proc, proc);
+
+    shm_object_t** obj_link = &shm_global_list;
+    while (*obj_link) {
+        shm_object_t* obj = *obj_link;
+        int owns_object = obj->owner_pid == proc->id;
+
+        if (owns_object) {
+            shm_map_node_t* mn = obj->map_list;
+            while (mn) {
+                process_t* target = mn->pid == proc->id ? proc : get_process_by_id(mn->pid);
+                if (target && target->page_directory) {
+                    for (uint64_t i = 0; i < obj->page_count; i++) {
+                        hal_map_page_in_space((uint64_t)target->page_directory,
+                                              mn->vaddr + i * PAGE_SIZE, 0, 0);
+                    }
+                }
+                shm_map_node_t* next = mn->next;
+                kernel_free(mn);
+                mn = next;
+            }
+            obj->map_list = 0;
+            if (proc->page_directory) {
+                for (uint64_t i = 0; i < obj->page_count; i++) {
+                    hal_map_page_in_space((uint64_t)proc->page_directory,
+                                          obj->owner_vaddr + i * PAGE_SIZE, 0, 0);
+                }
+            }
+            for (uint64_t i = 0; i < obj->page_count; i++) {
+                pmm_free_block(obj->phys_pages[i]);
+            }
+
+            shm_allow_node_t* an = obj->allow_list;
+            while (an) {
+                shm_allow_node_t* next = an->next;
+                kernel_free(an);
+                an = next;
+            }
+            kernel_free(obj->phys_pages);
+            *obj_link = obj->next;
+            kernel_free(obj);
+            continue;
+        }
+
+        shm_map_node_t** map_link = &obj->map_list;
+        while (*map_link) {
+            shm_map_node_t* mn = *map_link;
+            if (mn->pid == proc->id) {
+                *map_link = mn->next;
+                kernel_free(mn);
+            } else {
+                map_link = &mn->next;
+            }
+        }
+        shm_allow_node_t** allow_link = &obj->allow_list;
+        while (*allow_link) {
+            shm_allow_node_t* an = *allow_link;
+            if (an->pid == proc->id) {
+                *allow_link = an->next;
+                kernel_free(an);
+            } else {
+                allow_link = &an->next;
+            }
+        }
+        obj_link = &obj->next;
+    }
+}
+
 uint64_t shm_get_size(uint64_t shm_id) {
     shm_object_t* obj = shm_find_by_id(shm_id);
     if (!obj) return 0;
