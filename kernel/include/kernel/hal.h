@@ -20,6 +20,7 @@ void hal_timer_init(uint32_t frequency);
 uint64_t hal_get_boot_time(void);
 void hal_enable_interrupts(void);
 uint64_t hal_get_total_ram(boot_info_t* boot_info);
+uint64_t hal_get_pmm_address_limit(boot_info_t* boot_info);
 
 void hal_disable_interrupts(void);
 __attribute__((noreturn)) void hal_halt(void);

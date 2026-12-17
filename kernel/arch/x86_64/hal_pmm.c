@@ -176,6 +176,41 @@ uint64_t hal_get_pmm_bitmap_addr(void) {
     return KERNEL_BASE + 0x800000;
 }
 
+uint64_t hal_get_pmm_address_limit(boot_info_t* boot_info) {
+    kassert(BOOT_INFO_INVALID,
+            "Invalid mmap desc_size == 0 or map_addr is NULL",
+            !boot_info || boot_info->mmap.desc_size == 0 || !boot_info->mmap.map_addr,
+            boot_info, boot_info ? boot_info->mmap.desc_size : 0,
+            boot_info ? boot_info->mmap.map_addr : 0);
+
+    uint8_t* mmap_buffer = (uint8_t*)(boot_info->mmap.map_addr + 0xFFFF800000000000ULL);
+    uint64_t mmap_end = (uint64_t)mmap_buffer + boot_info->mmap.map_size;
+    uint64_t address_limit = 0;
+
+    while ((uint64_t)mmap_buffer < mmap_end) {
+        uint64_t base_addr;
+        uint64_t region_size;
+        if (boot_info->type == BOOT_TYPE_MBR) {
+            e820_entry_t* entry = (e820_entry_t*)mmap_buffer;
+            base_addr = entry->base;
+            region_size = entry->length;
+        } else if (boot_info->type == BOOT_TYPE_UEFI) {
+            uefi_entry_t* entry = (uefi_entry_t*)mmap_buffer;
+            base_addr = entry->phys_start;
+            region_size = entry->page_count * 4096;
+        } else {
+            base_addr = 0;
+            region_size = 0;
+        }
+
+        if (region_size <= UINT64_MAX - base_addr && base_addr + region_size > address_limit) {
+            address_limit = base_addr + region_size;
+        }
+        mmap_buffer += boot_info->mmap.desc_size;
+    }
+    return address_limit;
+}
+
 void hal_pmm_init_regions(boot_info_t* boot_info) {
 	kassert(BOOT_INFO_INVALID,
 			"Invalid mmap desc_size == 0 or map_addr is NULL",

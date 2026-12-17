@@ -703,7 +703,9 @@ void kernel_main(boot_info_t* boot_info) {
     kprint(" MB\n");
 
     hal_vm_init();
-    init_pmm(total_ram, hal_get_pmm_bitmap_addr());
+    // PMM bitmap indices are physical frame numbers, so its span must use
+    // the highest physical address, not the sum of usable RAM regions.
+    init_pmm(hal_get_pmm_address_limit(boot_info), hal_get_pmm_bitmap_addr());
     hal_pmm_init_regions(boot_info);
     kprint("Memory is configured!\n");
 

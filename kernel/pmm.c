@@ -23,7 +23,7 @@ int mmap_test(uint64_t bit) {
 }
 
 int64_t mmap_first_free() {
-    uint64_t limit = max_blocks / 64;
+    uint64_t limit = (max_blocks + 63) / 64;
     for (uint64_t i = 0; i < limit; i++) {
         if (bitmap[i] != 0xFFFFFFFFFFFFFFFF) {
             int bit = __builtin_ctzll(~bitmap[i]);
@@ -34,10 +34,10 @@ int64_t mmap_first_free() {
 }
 
 void init_pmm(uint64_t mem_size, uint64_t bitmap_base) {
-    max_blocks = mem_size / BLOCK_SIZE;
+    max_blocks = mem_size / BLOCK_SIZE + (mem_size % BLOCK_SIZE != 0);
     used_blocks = max_blocks;
     bitmap = (uint64_t*)bitmap_base;
-    bitmap_size = max_blocks / 8;
+    bitmap_size = (max_blocks + 7) / 8;
     kernel_memset(bitmap, 0xFF, bitmap_size);
 }
 
