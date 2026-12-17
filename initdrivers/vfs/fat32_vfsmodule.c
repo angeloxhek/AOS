@@ -294,12 +294,16 @@ uint32_t allocate_cluster(fat32_instance_t* inst) {
             
             uint32_t cluster_size = inst->sectors_per_cluster * inst->bytes_per_sector;
             uint8_t* zero_buf = malloc(cluster_size);
-            if (zero_buf) {
-                memset(zero_buf, 0, cluster_size);
-                uint64_t lba = cluster_to_lba(inst, cluster_to_check);
-                fat32_write_sectors(inst, lba, inst->sectors_per_cluster, zero_buf);
-                free(zero_buf);
+            if (!zero_buf) {
+                set_next_cluster(inst, cluster_to_check, 0);
+                inst->next_free_cluster_hint = cluster_to_check;
+                fat32_update_fsinfo(inst);
+                return 0;
             }
+            memset(zero_buf, 0, cluster_size);
+            uint64_t lba = cluster_to_lba(inst, cluster_to_check);
+            fat32_write_sectors(inst, lba, inst->sectors_per_cluster, zero_buf);
+            free(zero_buf);
             return cluster_to_check;
         }
 

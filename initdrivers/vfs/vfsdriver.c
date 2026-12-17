@@ -121,6 +121,33 @@ typedef struct vfs_proc_ctx {
 
 static vfs_proc_ctx_t* proc_contexts = NULL;
 
+static vfs_proc_ctx_t* find_proc_ctx(apid_t pid) {
+    vfs_proc_ctx_t* curr = proc_contexts;
+    while (curr) {
+        if (curr->pid == pid) return curr;
+        curr = curr->next;
+    }
+    return NULL;
+}
+
+static int proc_ctx_has_open_fds(vfs_proc_ctx_t* ctx) {
+    for (int i = 0; i < ctx->fd_capacity; i++) {
+        if (ctx->fd_table[i]) return 1;
+    }
+    return 0;
+}
+
+static void release_empty_proc_ctx(vfs_proc_ctx_t* ctx) {
+    if (!ctx || proc_ctx_has_open_fds(ctx)) return;
+    vfs_proc_ctx_t** link = &proc_contexts;
+    while (*link && *link != ctx) link = &(*link)->next;
+    if (*link == ctx) {
+        *link = ctx->next;
+        free(ctx->fd_table);
+        free(ctx);
+    }
+}
+
 vfs_proc_ctx_t* get_or_create_proc_ctx(apid_t pid) {
     vfs_proc_ctx_t* curr = proc_contexts;
     while (curr) {
@@ -147,7 +174,10 @@ int vfs_alloc_fd(apid_t pid) {
     for (int i = 0; i < ctx->fd_capacity; i++) {
         if (!ctx->fd_table[i]) {
             ctx->fd_table[i] = calloc(1, sizeof(vfs_file_t));
-            if (!ctx->fd_table[i]) return -1;
+            if (!ctx->fd_table[i]) {
+                release_empty_proc_ctx(ctx);
+                return -1;
+            }
             ctx->fd_table[i]->id = i + 1;
             ctx->fd_table[i]->owner_pid = pid;
             return i + 1;
@@ -169,18 +199,19 @@ int vfs_alloc_fd(apid_t pid) {
 
 vfs_file_t* vfs_get_file(int fd, apid_t pid) {
     if (fd < 1) return NULL;
-    vfs_proc_ctx_t* ctx = get_or_create_proc_ctx(pid);
+    vfs_proc_ctx_t* ctx = find_proc_ctx(pid);
     if (!ctx || fd > ctx->fd_capacity) return NULL;
     return ctx->fd_table[fd - 1];
 }
 
 void vfs_free_fd(int fd, apid_t pid) {
     if (fd < 1) return;
-    vfs_proc_ctx_t* ctx = get_or_create_proc_ctx(pid);
+    vfs_proc_ctx_t* ctx = find_proc_ctx(pid);
     if (!ctx) return;
     if (fd <= ctx->fd_capacity && ctx->fd_table[fd - 1]) {
         free(ctx->fd_table[fd - 1]);
         ctx->fd_table[fd - 1] = NULL;
+        release_empty_proc_ctx(ctx);
     }
 }
 
