@@ -121,19 +121,6 @@ typedef struct shm_allow_node {
     struct shm_allow_node* next;
 } shm_allow_node_t;
 
-#define AOS_SHM_TABLE_CAPACITY 128
-
-#ifndef AOS_SHM_DESC_DEFINED
-#define AOS_SHM_DESC_DEFINED 1
-typedef struct aos_shm_desc {
-    uint64_t shm_id;
-    uint64_t size;
-    uint64_t vaddr;
-    uint32_t flags;
-    uint32_t active;
-} aos_shm_desc_t;
-#endif
-
 typedef struct shm_map_node {
     apid_t pid;
     uint64_t vaddr;

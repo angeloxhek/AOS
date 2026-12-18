@@ -9,21 +9,15 @@ _Static_assert(sizeof(aos_shm_desc_t) == 32, "SHM descriptor ABI must remain 32 
 
 static void shm_unmap_entry(process_t* proc, uint64_t vaddr, uint64_t pages);
 
-static uint64_t shm_peb_extension_offset(void) {
-    uint64_t offset = offsetof(aos_peb_t, user) + sizeof(auth_id_t);
-    return (offset + 7) & ~7ULL;
-}
-
 static void peb_write_table_pointer(process_t* proc) {
     kassert(KGUARD_DETECT, "Invalid process SHM table backing page",
             !proc || !proc->peb_phys_page || !proc->shm_table_phys_page, proc,
             proc ? proc->peb_phys_page : 0,
             proc ? proc->shm_table_phys_page : 0);
-    uint8_t* peb_page = (uint8_t*)temp_map(proc->peb_phys_page);
-    uint64_t* extension = (uint64_t*)(peb_page + shm_peb_extension_offset());
-    extension[0] = 0x600000000000ULL; // process SHM table virtual address
-    extension[1] = AOS_SHM_TABLE_CAPACITY;
-    temp_unmap(peb_page);
+    aos_peb_t* peb = (aos_peb_t*)temp_map(proc->peb_phys_page);
+    peb->shm_table = (aos_shm_desc_t*)0x600000000000ULL;
+    peb->shm_table_capacity = AOS_SHM_TABLE_CAPACITY;
+    temp_unmap(peb);
 }
 
 static int shm_table_set(process_t* proc, uint32_t index, uint64_t id,

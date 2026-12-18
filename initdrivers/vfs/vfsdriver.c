@@ -11,7 +11,6 @@
 #include <aos/syscalls.h>
 #include <aos/sysinfo.h>
 #include <aos/process.h>
-#include "../../include/aos/shm_table.h"
 
 #include <vfs/fs_interface.h>
 #include <vfs/disk_interface.h>

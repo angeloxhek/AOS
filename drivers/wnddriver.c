@@ -13,7 +13,6 @@
 #include <aos/syscalls.h>
 #include <aos/vfs.h>
 #include <aos/process.h>
-#include "../include/aos/shm_table.h"
 
 #include <agfx.h>
 #include <agfx_ui.h>

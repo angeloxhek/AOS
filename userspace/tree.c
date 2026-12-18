@@ -61,6 +61,8 @@ void scan_directory(int dir_fd, int level) {
 }
 
 int main(int argc, char** argv) {
+    (void)argc;
+    (void)argv;
     printf("System Tree Scan Root (/):\n");
     printf(".\n");
     
