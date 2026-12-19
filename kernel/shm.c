@@ -328,11 +328,3 @@ void shm_cleanup_process(process_t* proc) {
     }
     shm_table_process_destroy(proc);
 }
-
-uint64_t shm_get_size(uint64_t shm_id) {
-    shm_object_t* obj = shm_find_by_id(shm_id);
-    if (!obj || obj->owner_dead) return 0;
-    int allowed = obj->owner_pid == current_thread->owner->id;
-    for (shm_allow_node_t* an = obj->allow_list; an && !allowed; an = an->next) allowed = an->pid == current_thread->owner->id;
-    return allowed ? obj->size : 0;
-}

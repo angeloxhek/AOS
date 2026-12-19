@@ -332,7 +332,6 @@ int shm_allow(uint64_t shm_id, apid_t target_pid);
 uint64_t shm_map(uint64_t shm_id);
 int shm_free(uint64_t shm_id);
 void shm_cleanup_process(process_t* proc);
-uint64_t shm_get_size(uint64_t shm_id);
 
 
 // -------------------------

@@ -118,7 +118,7 @@ syswindow_t* create_window(apid_t owner_pid, int x, int y, int w, int h, uint64_
     
 	uint64_t frame_size = (uint64_t)w * h * 4;
     uint8_t* shm_ptr = (uint8_t*)shm_map(shm_id);
-    aos_shm_desc_t* shm_desc = aos_peb_find_shm(shm_id);
+    aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
 
     // Mapping publishes this process's descriptor; read its size without a syscall.
     if (!shm_ptr || !shm_desc || !shm_desc->active || shm_desc->size < frame_size) {
@@ -528,7 +528,7 @@ int driver_main(void* reserved1, void* reserved2) {
 				else if (msg.subtype == MSG_SUBTYPE_QUERY && msg.param1 == WND_CMD_GET_THEME) {
                     uint64_t shm_id = *(uint64_t*)(msg.data);
                     void* buf = shm_id ? shm_map(shm_id) : 0;
-                    aos_shm_desc_t* shm_desc = aos_peb_find_shm(shm_id);
+                    aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
                     if (!buf || !shm_desc || !shm_desc->active ||
                         shm_desc->size < sizeof(agfx_ui_theme_t)) {
                         message_t resp;

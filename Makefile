@@ -73,16 +73,15 @@ prepare: $(ARCH_INCLUDE_GLOBAL)
 	$(Q)$(MKDIR) -p $(LINUX_DIR)
 
 ifeq ($(wildcard $(AOSLIB_DIR)/Makefile),)
-# SDK не инициализирован: ожидаем готовые артефакты (например, из локальной сборки).
 $(BUILD_DIR)/libs/libaos.a:
-	@test -f "$(AOSLIB_ARCHIVE)" || { echo "error: missing $(AOSLIB_ARCHIVE); initialize sdk/aoslib" >&2; exit 1; }
-	@mkdir -p "$(dir $@)"
-	@cp "$(AOSLIB_ARCHIVE)" "$@"
+	$(Q)$(TEST) -f "$(AOSLIB_ARCHIVE)" || { echo "error: missing $(AOSLIB_ARCHIVE); initialize sdk/aoslib" >&2; exit 1; }
+	$(Q)$(MKDIR) -p "$(dir $@)"
+	$(Q)$(CP) "$(AOSLIB_ARCHIVE)" "$@"
 
 $(TEMP_DIR)/aos_start.o:
-	@test -f "$(AOSLIB_START)" || { echo "error: missing $(AOSLIB_START); initialize sdk/aoslib" >&2; exit 1; }
-	@mkdir -p "$(dir $@)"
-	@cp "$(AOSLIB_START)" "$@"
+	$(Q)$(TEST) -f "$(AOSLIB_START)" || { echo "error: missing $(AOSLIB_START); initialize sdk/aoslib" >&2; exit 1; }
+	$(Q)$(MKDIR) -p "$(dir $@)"
+	$(Q)$(CP) "$(AOSLIB_START)" "$@"
 else
 $(AOSLIB_ARCHIVE) $(AOSLIB_START) &: $(AOSLIB_INPUTS)
 	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOSLIB   ) ${AOSLIB_DIR}\n"
@@ -97,21 +96,20 @@ $(TEMP_DIR)/aos_start.o: $(AOSLIB_START) | prepare
 endif
 
 ifeq ($(wildcard $(AOSLIBLIN_DIR)/Makefile),)
-# SDK не инициализирован: ожидаем готовые артефакты (например, из локальной сборки).
 $(BUILD_DIR)/libs/libaoslin.a:
-	@test -f "$(AOSLIBLIN_ARCHIVE)" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
-	@mkdir -p "$(dir $@)"
-	@cp "$(AOSLIBLIN_ARCHIVE)" "$@"
+	$(Q)$(TEST) -f "$(AOSLIBLIN_ARCHIVE)" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
+	$(Q)$(MKDIR) -p "$(dir $@)"
+	$(Q)$(CP) "$(AOSLIBLIN_ARCHIVE)" "$@"
 
 $(TEMP_DIR)/libaoslin.a:
-	@test -f "$(AOSLIBLIN_ARCHIVE)" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
-	@mkdir -p "$(dir $@)"
-	@cp "$(AOSLIBLIN_ARCHIVE)" "$@"
+	$(Q)$(TEST) -f "$(AOSLIBLIN_ARCHIVE)" || { echo "error: missing $(AOSLIBLIN_ARCHIVE); initialize sdk/aosliblin" >&2; exit 1; }
+	$(Q)$(MKDIR) -p "$(dir $@)"
+	$(Q)$(CP) "$(AOSLIBLIN_ARCHIVE)" "$@"
 
 $(TEMP_DIR)/libc_start.o:
-	@test -f "$(AOSLIBLIN_START)" || { echo "error: missing $(AOSLIBLIN_START); initialize sdk/aosliblin" >&2; exit 1; }
-	@mkdir -p "$(dir $@)"
-	@cp "$(AOSLIBLIN_START)" "$@"
+	$(Q)$(TEST) -f "$(AOSLIBLIN_START)" || { echo "error: missing $(AOSLIBLIN_START); initialize sdk/aosliblin" >&2; exit 1; }
+	$(Q)$(MKDIR) -p "$(dir $@)"
+	$(Q)$(CP) "$(AOSLIBLIN_START)" "$@"
 else
 $(AOSLIBLIN_ARCHIVE) $(AOSLIBLIN_START) &: $(AOSLIBLIN_INPUTS)
 	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOSLIBLIN) ${AOSLIBLIN_DIR}\n"
@@ -144,20 +142,12 @@ initdrivers: $(INITDRIVERS_SRC_DIR)/include.mk | prepare libs
 	$(Q)$(MAKE) -s -C "$(INITDRIVERS_SRC_DIR)" $(MAKE_FLAGS) all
 	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-INIT ) ${INITDRIVERS_SRC_DIR}/build/$(ARCH)/volume/INITRD.TAR ${GREEN}->${NC} ${DISK_DIR}/\n"
 	$(Q)$(CP) -r "$(INITDRIVERS_SRC_DIR)/build/$(ARCH)/volume/INITRD.TAR" "$(DISK_DIR)/"
-ifeq ($(DEBUG), 1)
-	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-INIT ) ${INITDRIVERS_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
-	$(Q)$(CP) -r "$(INITDRIVERS_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
-endif
 
 drivers: $(DRIVERS_SRC_DIR)/include.mk | prepare libs
 	$(ECHO) "${PURPLE}[ SUBMAKE ]${NC} (AOS-DRV  ) ${DRIVERS_SRC_DIR}\n"
 	$(Q)$(MAKE) -s -C "$(DRIVERS_SRC_DIR)" $(MAKE_FLAGS) all
 	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-DRV  ) ${DRIVERS_SRC_DIR}/build/$(ARCH)/volume/drivers ${GREEN}->${NC} ${DRIVERS_DIR}/\n"
 	$(Q)$(CP) -r "$(DRIVERS_SRC_DIR)/build/$(ARCH)/volume/drivers/." "$(DRIVERS_DIR)/"
-ifeq ($(DEBUG), 1)
-	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-DRV  ) ${DRIVERS_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
-	$(Q)$(CP) -r "$(DRIVERS_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
-endif
 
 configs: $(CONFIG_STAMP) $(ASSETS_STAMP) | prepare
 
@@ -178,10 +168,6 @@ userspace: $(USERSPACE_SRC_DIR)/include.mk | prepare libs
 	$(Q)$(MAKE) -s -C "$(USERSPACE_SRC_DIR)" $(MAKE_FLAGS) all
 	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-USR  ) ${USERSPACE_SRC_DIR}/build/$(ARCH)/volume/bin ${GREEN}->${NC} ${BIN_DIR}/\n"
 	$(Q)$(CP) -r "$(USERSPACE_SRC_DIR)/build/$(ARCH)/volume/bin/." "$(BIN_DIR)/"
-ifeq ($(DEBUG), 1)
-	$(ECHO) "${BROWN}[   CP    ]${NC} (AOS-USR  ) ${USERSPACE_SRC_DIR}/debug ${GREEN}->${NC} ${DEBUG_DIR}/\n"
-	$(Q)$(CP) -r "$(USERSPACE_SRC_DIR)/debug/." "$(DEBUG_DIR)/"
-endif
 	
 userlinux: $(LINUX_DIR)/tree | prepare libs
 

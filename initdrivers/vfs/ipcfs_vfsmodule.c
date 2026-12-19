@@ -4,8 +4,9 @@
 #include <string.h>
 
 #include <aos/types.h>
-#include <aos/ipc.h>
 #include <aos/syscalls.h>
+#include <aos/ipc.h>
+#include <aos/shm.h>
 #include <aos/vfs.h>
 
 #include <vfs/disk_interface.h>

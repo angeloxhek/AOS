@@ -49,10 +49,9 @@ entry:
 	out 0xA1, al
 	out 0x21, al
 	
-	mov ax, 0x1000
+	xor ax, ax
     mov ss, ax
     mov sp, 0xFFFE
-	xor ax, ax
     mov ds, ax
 	mov es, ax
 	

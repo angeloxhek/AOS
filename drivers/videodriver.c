@@ -4,11 +4,12 @@
 #include <stdio.h>
 
 #include <aos/types.h>
+#include <aos/syscalls.h>
 #include <aos/driver.h>
 #include <aos/ipc.h>
-#include <aos/syscalls.h>
-#include <aos/videodriver.h>
+#include <aos/shm.h>
 #include <aos/sysinfo.h>
+#include <aos/videodriver.h>
 
 #define VBE_DISPI_IOPORT_INDEX 0x01CE
 #define VBE_DISPI_IOPORT_DATA  0x01CF
@@ -150,7 +151,7 @@ void handle_video_request(message_t* in) {
             uint64_t shm_id = *(uint64_t*)(in->data);
             
             video_rect_t* rects = (video_rect_t*)shm_map(shm_id);
-            aos_shm_desc_t* shm_desc = aos_peb_find_shm(shm_id);
+            aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
             if (!rects || rect_count > UINT64_MAX / sizeof(video_rect_t) || !shm_desc ||
                 !shm_desc->active || rect_count * sizeof(video_rect_t) > shm_desc->size) {
                 out.param1 = -1;

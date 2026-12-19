@@ -5,11 +5,12 @@
 #include <stdlib.h>
 
 #include <aos/types.h>
+#include <aos/syscalls.h>
 #include <aos/driver.h>
 #include <aos/ipc.h>
-#include <aos/syscalls.h>
 #include <aos/vfs.h>
 #include <aos/pci.h>
+#include <aos/shm.h>
 
 #define PCI_CONFIG_ADDRESS 0xCF8
 #define PCI_CONFIG_DATA    0xCFC

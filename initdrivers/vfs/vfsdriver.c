@@ -1036,7 +1036,7 @@ void handle_vfs_request(message_t* in) {
             if (f->type == VFS_TYPE_DIR) { out.param1 = VFS_ERR_ISDIR; break; }
 			if (!(f->flags & VFS_FREAD)) { out.param1 = VFS_ERR_PERM; break; }
 			
-			uint64_t actual_shm_size = shm_get_size(shm_id);
+			uint64_t actual_shm_size = shm_get_info(shm_id)->size;
             if (actual_shm_size == 0) { out.param1 = VFS_ERR_UNKNOWN; break; }
             if (size > actual_shm_size) size = actual_shm_size;
 
@@ -1082,7 +1082,7 @@ void handle_vfs_request(message_t* in) {
             if (f->type == VFS_TYPE_DIR) { out.param1 = VFS_ERR_ISDIR; break; }
 			if (!(f->flags & VFS_FWRITE)) { out.param1 = VFS_ERR_PERM; break; }
 			
-			uint64_t actual_shm_size = shm_get_size(shm_id);
+			uint64_t actual_shm_size = shm_get_info(shm_id)->size;
             if (actual_shm_size == 0) { out.param1 = VFS_ERR_UNKNOWN; break; }
             if (size > actual_shm_size) size = actual_shm_size;
 
@@ -1127,7 +1127,7 @@ void handle_vfs_request(message_t* in) {
             if (!f) { out.param1 = VFS_ERR_PERM; break; }
 			if (!(f->flags & VFS_FREAD)) { out.param1 = VFS_ERR_PERM; break; }
 			
-			uint64_t actual_shm_size = shm_get_size(shm_id);
+			uint64_t actual_shm_size = shm_get_info(shm_id)->size;
             if (actual_shm_size < max_entries * sizeof(vfs_dirent_t)) {
                 max_entries = actual_shm_size / sizeof(vfs_dirent_t);
             }
@@ -1359,7 +1359,7 @@ void handle_vfs_request(message_t* in) {
 			if (!f) { out.param1 = VFS_ERR_PERM; break; }
 			if (!(f->flags & VFS_FREAD)) { out.param1 = VFS_ERR_PERM; break; }
 			
-			if (shm_get_size(shm_id) < sizeof(vfs_stat_info_t)) {
+			if (shm_get_info(shm_id)->size < sizeof(vfs_stat_info_t)) {
                 out.param1 = VFS_ERR_UNKNOWN;
                 break;
             }
@@ -1531,7 +1531,7 @@ void handle_vfs_request(message_t* in) {
             // может оказаться меньше: иначе block_read()/block_write()
             // перепишут память за выделенной областью.
             void* buf = shm_map(shm_id);
-            aos_shm_desc_t* shm_desc = aos_peb_find_shm(shm_id);
+            aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
             if (!buf || count > UINT64_MAX / 512 || !shm_desc || !shm_desc->active ||
                 count * 512 > shm_desc->size) {
                 out.param1 = VFS_ERR_UNKNOWN;
@@ -1559,7 +1559,7 @@ void handle_vfs_request(message_t* in) {
                 break;
             }
             void* buf = shm_map(shm_id);
-            aos_shm_desc_t* shm_desc = aos_peb_find_shm(shm_id);
+            aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
             if (!buf || count > UINT64_MAX / 512 || !shm_desc || !shm_desc->active ||
                 count * 512 > shm_desc->size) {
                 out.param1 = VFS_ERR_UNKNOWN;

@@ -889,7 +889,7 @@ void handle_message(message_t* in) {
 			
 			uint64_t shm_id = *(uint64_t*)(in->data);
 			
-			if (shm_get_size(shm_id) < sizeof(auth_members_t)) {
+			if (shm_get_info(shm_id)->size < sizeof(auth_members_t)) {
                 out->param1 = AUTH_ERR_UNKNOWN;
                 break;
             }
@@ -907,7 +907,7 @@ void handle_message(message_t* in) {
 		case AUTH_CMD_SAVE: {
 			AOS_HANDLE_SUBTYPE_CHECK(MSG_SUBTYPE_QUERY);
 			uint8_t* buf = (uint8_t*)shm_map(*(uint64_t*)(in->data));
-			uint64_t len = shm_get_size(*(uint64_t*)(in->data));
+			uint64_t len = shm_get_info(*(uint64_t*)(in->data))->size;
 			if (!buf || !len) {
 				shm_free(*(uint64_t*)(in->data));
 				out->param1 = AUTH_ERR_UNKNOWN;
@@ -927,7 +927,7 @@ void handle_message(message_t* in) {
 			}
 			
 			uint8_t* buf = (uint8_t*)shm_map(*(uint64_t*)(in->data));
-			uint64_t len = shm_get_size(*(uint64_t*)(in->data));
+			uint64_t len = shm_get_info(*(uint64_t*)(in->data))->size;
             
 			if (!buf || !len) {
 				if (*(uint64_t*)(in->data)) shm_free(*(uint64_t*)(in->data));

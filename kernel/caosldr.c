@@ -704,12 +704,12 @@ void kernel_main(boot_info_t* boot_info) {
     reset_state();
 	serial_init();
 	if (unlikely(!boot_info)) {
-        hal_debug_print_early("BOOT INFO IS NULL!");
+        hal_debug_print_early("AOSLDR: BOOT INFO IS NULL!");
         hal_halt();
         unreach();
     }
     if (unlikely(!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT) || !boot_info->video.framebuffer_addr || !boot_info->video.framebuffer_addr_virt /*needed?*/)) {
-        hal_debug_print_early("VIDEO IS NOT SUPPORTED!");
+        hal_debug_print_early("AOSLDR: VIDEO IS NOT SUPPORTED!");
         hal_halt();
 		unreach();
     }
@@ -762,7 +762,7 @@ void kernel_main(boot_info_t* boot_info) {
     thread_t* t = create_kernel_thread(idle_thread, THREAD_READY);
 	
 	kassert(STARTUP_ERROR, "Unable to create idle_thread", !t, 0x1, (uint64_t)t, (uint64_t)idle_thread, (max_blocks - used_blocks) * 4096);
-	idle_thread_ptr = t;
+	
 	kernel_process.main_thread = t;
 
 	if (ready_queue == t) ready_queue = t->next;
@@ -771,7 +771,9 @@ void kernel_main(boot_info_t* boot_info) {
 	while (prev->next != t && prev->next != NULL) prev = prev->next;
 	if (prev != t) prev->next = t->next;
 	
-	t->next = 0; 
+	t->next = t;
+	
+	idle_thread_ptr = t;
 	
 	hal_enable_interrupts();
 
