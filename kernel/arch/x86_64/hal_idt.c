@@ -1,3 +1,4 @@
+#include <kernel/aosldr.h>
 #include <arch/hal_arch.h>
 
 #define IDT_INTERRUPTS \

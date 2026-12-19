@@ -20,6 +20,7 @@ void hal_timer_init(uint32_t frequency);
 uint64_t hal_get_boot_time(void);
 void hal_enable_interrupts(void);
 uint64_t hal_get_total_ram(boot_info_t* boot_info);
+uint64_t hal_get_pmm_address_limit(boot_info_t* boot_info);
 
 void hal_disable_interrupts(void);
 __attribute__((noreturn)) void hal_halt(void);
@@ -44,7 +45,7 @@ uint64_t hal_get_phys(uint64_t space_root_phys, uint64_t virt);
 uint64_t* hal_create_address_space(void);
 void hal_copy_address_space(uint64_t* src_pml4_virt, uint64_t* dst_pml4_virt);
 void hal_destroy_address_space(struct process_t* proc);
-void hal_map_page_in_space(uint64_t space_root_phys, uint64_t virt, uint64_t phys, uint64_t flags);
+int hal_map_page_in_space(uint64_t space_root_phys, uint64_t virt, uint64_t phys, uint64_t flags);
 void hal_flush_tlb(void);
 
 void hal_init_current_thread(struct thread_t* t);

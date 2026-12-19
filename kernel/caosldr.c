@@ -1,9 +1,8 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 #include <kernel/fonts.h>
 
 extern uint32_t boot_ver;
 
-const uint8_t (*font)[256][16];
 
 int cursor_x = 0;
 int cursor_y = 0;
@@ -62,9 +61,7 @@ uint64_t kprng_x = 0;
 spinlock_t kprng_lock = 0;
 
 
-// --------------------------
-//       Time Utils
-// --------------------------
+// Time Utils
 
 uint8_t bcd_to_bin(uint8_t bcd) {
     return (bcd & 0x0F) + ((bcd >> 4) * 10);
@@ -99,9 +96,7 @@ uint64_t rtc_to_unix(uint8_t sec, uint8_t min, uint8_t hour,
 }
 
 
-// --------------------------
-//        Data Utils
-// --------------------------
+// Data Utils
 
 void* kernel_memset(void* ptr, int value, size_t n) {
 	if (unlikely(n == 0)) return ptr;
@@ -291,9 +286,7 @@ size_t kernel_strlcpy(char* dest, const char* src, size_t size) {
     return src_len;
 }
 
-// -------------------------
-//    Hardware Callbacks
-// -------------------------
+// Hardware Callbacks
 
 void kernel_on_timer_tick(void) {
     ticks++;
@@ -357,17 +350,23 @@ __attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uin
 }
 
 
-// -------------------------
-//           Heap
-// -------------------------
+// Heap
 
 int expand_heap(uint64_t size) {
+    if (size > UINT64_MAX - sizeof(malloc_header_t) - (PAGE_SIZE - 1)) return 0;
     uint64_t needed_bytes = size + sizeof(malloc_header_t);
     uint64_t needed_pages = (needed_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
-	uint64_t start_limit = heap_current_limit;
+    uint64_t start_limit = heap_current_limit;
     for (uint64_t i = 0; i < needed_pages; i++) {
         uint64_t phys = pmm_alloc_block();
         if (unlikely(!phys)) {
+            uint64_t address_space = hal_get_current_address_space();
+            for (uint64_t j = 0; j < i; j++) {
+                uint64_t virt = start_limit + j * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys(address_space, virt);
+                hal_unmap_page(virt);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
             heap_current_limit = start_limit;
             return 0;
         }
@@ -379,6 +378,7 @@ int expand_heap(uint64_t size) {
 
 void* kernel_malloc(uint64_t size) {
     if (unlikely(size == 0)) return 0;
+    if (unlikely(size > UINT64_MAX - 15)) return 0;
 	kassert(MEMORY_ERROR, "Heap init flag corrupted", (malloc_initialized != 0 && malloc_initialized != 1), malloc_initialized);
     size = (size + 15) & ~15;
     uint64_t irq = hal_irq_save();
@@ -444,9 +444,28 @@ void kernel_free(void* ptr) {
     spinlock_acquire(&heap_lock);
     
     malloc_header_t* header = (malloc_header_t*)((uint8_t*)ptr - sizeof(malloc_header_t));
-    header->is_free = 1;
-    
     malloc_header_t* current = free_list_start;
+    uint64_t max_headers = malloc_initialized && heap_current_limit >= HAL_HEAP_START + sizeof(malloc_header_t)
+        ? (heap_current_limit - HAL_HEAP_START) / sizeof(malloc_header_t) + 1 : 0;
+    uint64_t steps = 0;
+    while (current && current != header && steps < max_headers) {
+        kassert(MEMORY_ERROR, "Corrupt kernel heap free-list node",
+                (uint64_t)current < HAL_HEAP_START ||
+                (uint64_t)current > heap_current_limit - sizeof(malloc_header_t) ||
+                current->size > heap_current_limit - (uint64_t)current - sizeof(malloc_header_t),
+                current, current->size, heap_current_limit, steps);
+        current = current->next;
+        steps++;
+    }
+    kassert(MEMORY_ERROR, "Free pointer is not an allocated heap block",
+            !malloc_initialized || !current || current != header || current->is_free ||
+            (uint64_t)current < HAL_HEAP_START ||
+            (uint64_t)current > heap_current_limit - sizeof(malloc_header_t) ||
+            current->size > heap_current_limit - (uint64_t)current - sizeof(malloc_header_t),
+            ptr, current, heap_current_limit, malloc_initialized);
+    current->is_free = 1;
+
+    current = free_list_start;
     while (current) {
         while (current->is_free && current->next && current->next->is_free &&
                ((uint8_t*)current + sizeof(malloc_header_t) + current->size == (uint8_t*)current->next)) {
@@ -462,9 +481,7 @@ void kernel_free(void* ptr) {
 }
 
 
-// -------------------------
-//         Process
-// -------------------------
+// Process
 
 process_t* create_process(const char* name) {
 	static apid_t next_pid = 1;
@@ -472,6 +489,7 @@ process_t* create_process(const char* name) {
     process_t* new_proc = (process_t*)kernel_malloc(sizeof(process_t));
     if (unlikely(!new_proc)) return 0;
     kernel_memset(new_proc, 0, sizeof(process_t));
+    new_proc->id = next_pid++;
     
     new_proc->page_directory = hal_create_address_space();
     if (unlikely(!new_proc->page_directory)) {
@@ -486,7 +504,13 @@ process_t* create_process(const char* name) {
 		return 0;
 	}
 
-	hal_map_page_in_space((uint64_t)new_proc->page_directory, PEB_VIRT_ADDR, new_proc->peb_phys_page, 0x5);
+    if (!hal_map_page_in_space((uint64_t)new_proc->page_directory, PEB_VIRT_ADDR,
+                               new_proc->peb_phys_page, 0x5)) {
+        pmm_free_block(new_proc->peb_phys_page);
+        hal_destroy_address_space(new_proc);
+        kernel_free(new_proc);
+        return 0;
+    }
 
 	void* kvirt = temp_map(new_proc->peb_phys_page);
 	kernel_memset(kvirt, 0, 4096);
@@ -504,18 +528,23 @@ process_t* create_process(const char* name) {
 	temp_unmap(kvirt);
 	
 	new_proc->next_shm_vaddr = 0x600000000000ULL;
+    shm_table_process_init(new_proc);
+    if (!new_proc->shm_table_phys_page) {
+        hal_map_page_in_space((uint64_t)new_proc->page_directory, PEB_VIRT_ADDR, 0, 0);
+        pmm_free_block(new_proc->peb_phys_page);
+        hal_destroy_address_space(new_proc);
+        kernel_free(new_proc);
+        return 0;
+    }
 	new_proc->ipc_queue_limit = 256;
 	
-	new_proc->id = next_pid++;
 	new_proc->user.raw = current_thread->owner->user.raw;
 
     return new_proc;
 }
 
 
-// -------------------------
-//      Driver Registry
-// -------------------------
+// Driver Registry
 
 int64_t register_driver(driver_type_t type, const char* user_name, uint32_t perms, uint16_t* allowed_ports, process_t* process) {
     char name_buf[DRIVER_NAME_MAX];
@@ -596,9 +625,7 @@ apid_t get_driver_pid_by_name(const char* name) {
 }
 
 
-// -------------------------
-//          InitRD
-// -------------------------
+// InitRD
 
 uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size) {
     uint8_t* ptr = (uint8_t*)initrd;
@@ -627,9 +654,7 @@ uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size) {
 }
 
 
-// -------------------------
-//         Spinlock
-// -------------------------
+// Spinlock
 
 void spinlock_acquire(spinlock_t* lock) {
 	kassert(KGUARD_DETECT, "spinlock_acquire with null lock", !lock, lock);
@@ -644,9 +669,7 @@ void spinlock_release(spinlock_t* lock) {
 }
 
 
-// ------------------------
-//         Other
-// ------------------------
+// Other
 
 void reset_state() {
 	kernel_memset(&state, 0, sizeof(st_flags_t));
@@ -654,24 +677,21 @@ void reset_state() {
 }
 
 
-// ------------------------
-//      MAIN THREADS
-// ------------------------
+// MAIN THREADS
 
 void kernel_main(boot_info_t* boot_info) {
     reset_state();
 	serial_init();
 	if (unlikely(!boot_info)) {
-        hal_debug_print_early("BOOT INFO IS NULL!");
+        hal_debug_print_early("AOSLDR: BOOT INFO IS NULL!");
         hal_halt();
         unreach();
     }
-    if (unlikely(!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT) || !boot_info->video.framebuffer_addr || !boot_info->video.framebuffer_addr_virt /*needed?*/)) {
-        hal_debug_print_early("VIDEO IS NOT SUPPORTED!");
+    if (unlikely(!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT) || !boot_info->video.framebuffer_addr || !boot_info->video.framebuffer_addr_virt)) {
+        hal_debug_print_early("AOSLDR: VIDEO IS NOT SUPPORTED!");
         hal_halt();
 		unreach();
     }
-    font = &fontvgasys;
     video = &boot_info->video;
 	disk = &boot_info->disk;
     kclear();
@@ -703,8 +723,10 @@ void kernel_main(boot_info_t* boot_info) {
     kprint(" MB\n");
 
     hal_vm_init();
-    init_pmm(total_ram, hal_get_pmm_bitmap_addr());
+    // Bitmap size follows the highest physical address, not summed usable RAM.
+    init_pmm(hal_get_pmm_address_limit(boot_info), hal_get_pmm_bitmap_addr());
     hal_pmm_init_regions(boot_info);
+    shm_init();
     kprint("Memory is configured!\n");
 
     hal_interrupts_init();
@@ -717,7 +739,7 @@ void kernel_main(boot_info_t* boot_info) {
     thread_t* t = create_kernel_thread(idle_thread, THREAD_READY);
 	
 	kassert(STARTUP_ERROR, "Unable to create idle_thread", !t, 0x1, (uint64_t)t, (uint64_t)idle_thread, (max_blocks - used_blocks) * 4096);
-	idle_thread_ptr = t;
+	
 	kernel_process.main_thread = t;
 
 	if (ready_queue == t) ready_queue = t->next;
@@ -726,7 +748,9 @@ void kernel_main(boot_info_t* boot_info) {
 	while (prev->next != t && prev->next != NULL) prev = prev->next;
 	if (prev != t) prev->next = t->next;
 	
-	t->next = 0; 
+	t->next = t;
+	
+	idle_thread_ptr = t;
 	
 	hal_enable_interrupts();
 
@@ -734,6 +758,7 @@ void kernel_main(boot_info_t* boot_info) {
     
 	void* initrd_vaddr = (void*)boot_info->initrd_addr;
     elf_load_result_t* driver = (elf_load_result_t*)kernel_malloc(sizeof(elf_load_result_t));
+    if (!driver) kernel_error(MEMORY_ERROR, 0, 0, 0, 0);
     uint8_t* file_buf;
 	uint64_t file_size;
 	driver_type_t dt;
@@ -749,7 +774,7 @@ void kernel_main(boot_info_t* boot_info) {
     kernel_free(file_buf);
     
     if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
-    start_elf_process(driver, 0, 0);
+    if (start_elf_process(driver, 0, 0) != 0) goto load_elf_error;
 
     // --- VFS Driver ---
     kprint("VFS driver..\n");
@@ -762,7 +787,7 @@ void kernel_main(boot_info_t* boot_info) {
     kernel_free(file_buf);
     
     if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
-    start_elf_process(driver, 0, 0);
+    if (start_elf_process(driver, 0, 0) != 0) goto load_elf_error;
 
     // --- INIT Driver ---
     kprint("Init driver..\n");
@@ -775,9 +800,10 @@ void kernel_main(boot_info_t* boot_info) {
     kernel_free(file_buf);
     
     if (unlikely(driver->result != ELF_RESULT_OK)) goto load_elf_error;
-    start_elf_process(driver, 0, 0);
-	
-    kprint("Stage 2 completed!\n");
+    if (start_elf_process(driver, 0, 0) != 0) goto load_elf_error;
+
+	kprint("Stage 2 completed!\n");
+    kernel_free(driver);
     
 	hal_disable_interrupts();
     kill_thread(current_thread, 0);
@@ -803,9 +829,28 @@ __attribute__((noreturn)) void idle_thread() {
             if (likely(z->stack_base && z->stack_base != (uint64_t)kernel_stack)) {
                 kernel_free((void*)z->stack_base);
             }
-            if (z->owner && z->owner->main_thread == z && z->owner != &kernel_process) {
-                hal_destroy_address_space(z->owner);
-                kernel_free(z->owner);
+            process_t* owner = z->owner;
+            if (owner) {
+                kassert(KGUARD_DETECT, "Zombie thread missing process reference",
+                        owner->zombie_threads == 0, z, owner, owner->id);
+                owner->zombie_threads--;
+                if (owner != &kernel_process && owner->active_threads == 0 &&
+                    owner->zombie_threads == 0) {
+                    ipc_cleanup_process(owner);
+                    shm_cleanup_process(owner);
+                    driver_info_t** driver_link = &drivers_list_head;
+                    while (*driver_link) {
+                        driver_info_t* driver = *driver_link;
+                        if (driver->process == owner) {
+                            *driver_link = driver->next;
+                            kernel_free(driver);
+                        } else {
+                            driver_link = &driver->next;
+                        }
+                    }
+                    hal_destroy_address_space(owner);
+                    kernel_free(owner);
+                }
             }
             kernel_free(z);
             z = next_z;

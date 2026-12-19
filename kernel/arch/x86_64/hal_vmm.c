@@ -1,3 +1,4 @@
+#include <kernel/aosldr.h>
 #include <arch/hal_arch.h>
 
 uint64_t* pml4_table_virt = 0;
@@ -137,10 +138,21 @@ uint64_t* hal_create_address_space(void) {
     return (uint64_t*)pml4_phys;
 }
 
-static uint64_t get_or_alloc_table(uint64_t parent_phys, int index, int flags) {
+static uint64_t get_or_alloc_table(uint64_t parent_phys, int index, int flags, int alloc) {
+    kassert(KGUARD_DETECT, "Invalid page-table parent or index",
+            !parent_phys || index < 0 || index >= 512,
+            parent_phys, index, flags);
     uint64_t* parent_virt = (uint64_t*)temp_map(parent_phys);
     if (!(parent_virt[index] & 0x1)) {
+        if (!alloc) {
+            temp_unmap(parent_virt);
+            return 0;
+        }
         uint64_t new_table_phys = pmm_alloc_block();
+        if (!new_table_phys) {
+            temp_unmap(parent_virt);
+            return 0;
+        }
         parent_virt[index] = new_table_phys | flags | 0x3; // PRESENT | WRITE
         uint64_t* new_table_virt = (uint64_t*)temp_map(new_table_phys);
         kernel_memset(new_table_virt, 0, 4096);
@@ -151,20 +163,28 @@ static uint64_t get_or_alloc_table(uint64_t parent_phys, int index, int flags) {
     return entry & PAGE_MASK;
 }
 
-void hal_map_page_in_space(uint64_t space_root_phys, uint64_t virt, uint64_t phys, uint64_t flags) {
+int hal_map_page_in_space(uint64_t space_root_phys, uint64_t virt, uint64_t phys, uint64_t flags) {
+    kassert(KGUARD_DETECT, "Mapping page without address-space root",
+            !space_root_phys, virt, phys, flags);
     int pml4_idx = (virt >> 39) & 0x1FF;
     int pdp_idx  = (virt >> 30) & 0x1FF;
     int pd_idx   = (virt >> 21) & 0x1FF;
     int pt_idx   = (virt >> 12) & 0x1FF;
 
     int table_flags = 0x7;
-    uint64_t pdp_phys = get_or_alloc_table(space_root_phys, pml4_idx, table_flags);
-    uint64_t pd_phys  = get_or_alloc_table(pdp_phys, pdp_idx, table_flags);
-    uint64_t pt_phys  = get_or_alloc_table(pd_phys, pd_idx, table_flags);
+    int alloc = flags != 0;
+    uint64_t pdp_phys = get_or_alloc_table(space_root_phys, pml4_idx, table_flags, alloc);
+    if (!pdp_phys) return !alloc;
+    uint64_t pd_phys  = get_or_alloc_table(pdp_phys, pdp_idx, table_flags, alloc);
+    if (!pd_phys) return !alloc;
+    uint64_t pt_phys  = get_or_alloc_table(pd_phys, pd_idx, table_flags, alloc);
+    if (!pt_phys) return !alloc;
 
     uint64_t* pt_virt = (uint64_t*)temp_map(pt_phys);
     pt_virt[pt_idx] = (phys & PAGE_MASK) | flags;
+    invlpg(virt);
     temp_unmap(pt_virt);
+    return 1;
 }
 
 void hal_flush_tlb(void) {

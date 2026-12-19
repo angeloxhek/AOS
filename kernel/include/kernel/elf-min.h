@@ -3,9 +3,7 @@
 
 #include <stdint.h>
 
-// -------------------------
-//    ELF64 DEFINITIONS
-// -------------------------
+// ELF64 DEFINITIONS
 
 // Базовые типы ELF64
 typedef uint16_t Elf64_Half;

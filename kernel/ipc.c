@@ -1,8 +1,6 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
-// -------------------------
-//           IPC
-// -------------------------
+// IPC
 
 int64_t ipc_forward(apid_t dest_pid, message_t* user_msg) {
 	if (!user_msg) return SYS_RES_INVALID;
@@ -66,6 +64,11 @@ int64_t ipc_forward(apid_t dest_pid, message_t* user_msg) {
 }
 
 int64_t ipc_requeue(message_t* user_msg) {
+	kassert(KGUARD_DETECT, "IPC without thread/owner",
+			!current_thread || !current_thread->owner,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			(uint64_t)user_msg);
     return ipc_forward(current_thread->owner->id, user_msg);
 }
 
@@ -73,6 +76,12 @@ static uint64_t id = 1;
 static spinlock_t idsp;
 
 int64_t ipc_send(apid_t dest_pid, message_t* user_msg) {
+	kassert(KGUARD_DETECT, "IPC without thread/owner",
+			!current_thread || !current_thread->owner,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			dest_pid,
+			(uint64_t)user_msg);
 	if (!user_msg) return SYS_RES_INVALID;
 	spinlock_acquire(&idsp);
     user_msg->sender_pid = current_thread->owner->id;
@@ -84,6 +93,12 @@ int64_t ipc_send(apid_t dest_pid, message_t* user_msg) {
 }
 
 int64_t ipc_reply(message_t* in_msg, message_t* out_msg) {
+	kassert(KGUARD_DETECT, "IPC without thread/owner",
+			!current_thread || !current_thread->owner,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			(uint64_t)in_msg,
+			(uint64_t)out_msg);
 	if (!in_msg || !out_msg) return SYS_RES_INVALID;
     out_msg->sender_pid = current_thread->owner->id;
 	out_msg->id = in_msg->id;
@@ -94,6 +109,11 @@ int64_t ipc_reply(message_t* in_msg, message_t* out_msg) {
 }
 
 static int __ipc_pop_msg(message_t* out_msg) {
+	kassert(KGUARD_DETECT, "IPC without thread/owner",
+			!current_thread || !current_thread->owner,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			(uint64_t)out_msg);
     if (!current_thread->owner->msg_queue_head) return -1;
     msg_node_t* node = current_thread->owner->msg_queue_head;
     current_thread->owner->msg_queue_head = node->next;
@@ -103,9 +123,10 @@ static int __ipc_pop_msg(message_t* out_msg) {
     if (current_thread->owner->peb_phys_page != 0) {
         void* kvirt = temp_map(current_thread->owner->peb_phys_page);
         aos_peb_t* peb = (aos_peb_t*)kvirt;
-
-        if (peb->pending_msgs > 0)
-            peb->pending_msgs--;
+        kassert(KGUARD_DETECT, "IPC queue and PEB message count disagree",
+                peb->pending_msgs == 0, current_thread->owner,
+                current_thread->owner->msg_queue_head, peb->pending_msgs);
+        peb->pending_msgs--;
 
         temp_unmap(kvirt);
     }
@@ -122,16 +143,33 @@ int64_t ipc_try_receive(message_t* out_msg) {
     return res ? SYS_RES_QUEUE_EMPTY : SYS_RES_OK;
 }
 
+void ipc_cleanup_process(process_t* proc) {
+    kassert(KGUARD_DETECT, "IPC cleanup without process", !proc, proc);
+    msg_node_t* node = proc->msg_queue_head;
+    while (node) {
+        msg_node_t* next = node->next;
+        kernel_free(node);
+        node = next;
+    }
+    proc->msg_queue_head = 0;
+    proc->msg_queue_tail = 0;
+    kassert(KGUARD_DETECT, "IPC queue links remain after process cleanup",
+            proc->msg_queue_head || proc->msg_queue_tail, proc, proc->id);
+}
+
 int64_t ipc_receive(message_t* out_msg) {
     while (1) {
         uint64_t irq = hal_irq_save();
-        if (!__ipc_pop_msg(out_msg)) {
-            hal_irq_restore(irq);
-            return SYS_RES_OK;
-        }
         current_thread->waiting_for_msg = 1;
         current_thread->state = THREAD_BLOCKED;
-        schedule();
+        if (__ipc_pop_msg(out_msg) != 0) {
+            schedule();
+            hal_irq_restore(irq);
+            continue;
+        }
+        current_thread->state = THREAD_READY;
+        current_thread->waiting_for_msg = 0;
         hal_irq_restore(irq);
+        return SYS_RES_OK;
     }
 }

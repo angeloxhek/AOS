@@ -1,8 +1,6 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
-// -------------------------
-//     Print Functions
-// -------------------------
+// Print Functions
 
 void put_pixel(uint32_t x, uint32_t y, uint32_t color) {
 	uint64_t vaddr = video->framebuffer_addr_virt;
@@ -54,7 +52,7 @@ static void kprint_scroll(void) {
 }
 
 void _kprint_char(int x_pos, int y_pos, char c, uint32_t fg, uint32_t bg) {
-    const uint8_t* glyph = (*font)[(unsigned char)c];
+    const uint8_t* glyph = fontvgasys[(unsigned char)c];
     for (int y = 0; y < 16; y++) {
         const uint8_t line = glyph[y];
         for (int x = 0; x < 8; x++) {
@@ -142,9 +140,7 @@ void kprint_error(const char* str) {
 }
 
 
-// ------------------------
-//      uint to text
-// ------------------------
+// uint to text
 
 static void uint_to_hex(uint64_t value, char* out_buffer, uint8_t base, uint8_t full_str) {
     const char *hex_digits = "0123456789ABCDEF";
@@ -205,9 +201,7 @@ uint64_t octal_to_int(const char* str) {
 }
 
 
-// -------------------------
-//          Debug
-// -------------------------
+// Debug
 
 __attribute__((noreturn)) void kernel_error_ex(uintptr_t code, const char* msg, uintptr_t arg1, uintptr_t arg2, uintptr_t arg3, uintptr_t arg4) {
     hal_disable_interrupts();

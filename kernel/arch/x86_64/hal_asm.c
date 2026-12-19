@@ -1,3 +1,4 @@
+#include <kernel/aosldr.h>
 #include <arch/hal_arch.h>
 
 extern uint8_t bcd_to_bin(uint8_t bcd);

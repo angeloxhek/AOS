@@ -1,10 +1,9 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
-// -------------------------
-//        Syscall
-// -------------------------
+// Syscall
 
 int copy_string_from_user(const char* user_src, char* kernel_dest, int max_len) {
+    if (!kernel_dest || max_len <= 0) return 0;
     if (!hal_is_valid_user_pointer(user_src)) return 0;
     int i;
     for (i = 0; i < max_len; i++) {
@@ -19,6 +18,12 @@ int copy_string_from_user(const char* user_src, char* kernel_dest, int max_len) 
 }
 
 void generic_syscall_handler(syscall_args_t* args) {
+	kassert(KGUARD_DETECT, "Syscall without args/thread/owner",
+			!args || !current_thread || !current_thread->owner,
+			args,
+			current_thread,
+			current_thread ? current_thread->owner : 0,
+			args ? args->syscall_nr : 0);
     uint64_t syscall_nr = args->syscall_nr;
     switch (syscall_nr) {
         case SYS_PRINT: {
@@ -158,11 +163,29 @@ void generic_syscall_handler(syscall_args_t* args) {
                 for (uint64_t i = 0; i < pages_needed; i++) {
                     uint64_t phys_addr = pmm_alloc_block();
                     if (!phys_addr) {
+                        for (uint64_t j = 0; j < i; j++) {
+                            uint64_t virt = old_page_limit + j * PAGE_SIZE;
+                            uint64_t allocated_phys = hal_get_phys((uint64_t)proc->page_directory, virt);
+                            hal_map_page_in_space((uint64_t)proc->page_directory, virt, 0, 0);
+                            if (allocated_phys) pmm_free_block(allocated_phys);
+                        }
                         args->ret = SYS_RES_KERNEL_ERR;
                         hal_irq_restore(irq);
                         return;
                     }
-                    hal_map_page_in_space((uint64_t)proc->page_directory, old_page_limit + (i * 4096), phys_addr, 0x7);
+                    if (!hal_map_page_in_space((uint64_t)proc->page_directory,
+                                               old_page_limit + i * PAGE_SIZE, phys_addr, 0x7)) {
+                        pmm_free_block(phys_addr);
+                        for (uint64_t j = 0; j < i; j++) {
+                            uint64_t virt = old_page_limit + j * PAGE_SIZE;
+                            uint64_t allocated_phys = hal_get_phys((uint64_t)proc->page_directory, virt);
+                            hal_map_page_in_space((uint64_t)proc->page_directory, virt, 0, 0);
+                            if (allocated_phys) pmm_free_block(allocated_phys);
+                        }
+                        args->ret = SYS_RES_KERNEL_ERR;
+                        hal_irq_restore(irq);
+                        return;
+                    }
                     void* ptr = temp_map(phys_addr);
                     kernel_memset(ptr, 0, 4096);
                     temp_unmap(ptr);
@@ -289,10 +312,6 @@ void generic_syscall_handler(syscall_args_t* args) {
         case SYS_SHM_FREE:
             args->ret = shm_free(args->arg1);
             break;
-
-		case SYS_SHM_GET_SIZE:
-            args->ret = shm_get_size(args->arg1);
-            break;
         
         case SYS_YIELD:
             schedule();
@@ -355,6 +374,10 @@ void generic_syscall_handler(syscall_args_t* args) {
                 args->ret = SYS_RES_INVALID;
                 break;
             }
+            if (kargs.size == 0 || kargs.size > (uint64_t)0x40000000) {
+                args->ret = SYS_RES_INVALID;
+                break;
+            }
 
             int valid = 1;
             for (uint64_t i = 0; i < kargs.size; i += 4096) {
@@ -365,7 +388,11 @@ void generic_syscall_handler(syscall_args_t* args) {
                 break;
             }
 			
-			uint64_t free_bytes = (pmm_get_free_blocks() - 1024) * 4096;
+            if (pmm_get_free_blocks() < 1024) {
+                args->ret = SYS_RES_OOM;
+                break;
+            }
+            uint64_t free_bytes = (pmm_get_free_blocks() - 1024) * 4096;
 			
 			if (kargs.size > free_bytes) {
                 args->ret = SYS_RES_OOM;
@@ -391,7 +418,16 @@ void generic_syscall_handler(syscall_args_t* args) {
             
             kernel_free(k_data);
             
-            if (elf.result != ELF_RESULT_OK || start_elf_process(&elf, kargs.info, kargs.arg_val) != 0) {
+            if (elf.result != ELF_RESULT_OK) {
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
+            if (start_elf_process(&elf, kargs.info, kargs.arg_val) != 0) {
+                if (elf.driver_info) kernel_free(elf.driver_info);
+                ipc_cleanup_process(elf.proc);
+                shm_cleanup_process(elf.proc);
+                hal_destroy_address_space(elf.proc);
+                kernel_free(elf.proc);
                 args->ret = SYS_RES_KERNEL_ERR;
                 break;
             }
@@ -411,10 +447,37 @@ void generic_syscall_handler(syscall_args_t* args) {
             }
 
             hal_copy_address_space(parent->page_directory, child->page_directory);
+            // Rebind inherited PEB/table mappings to the child-owned pages.
+            uint64_t copied_peb = hal_get_phys((uint64_t)child->page_directory, PEB_VIRT_ADDR);
+            uint64_t copied_table = hal_get_phys((uint64_t)child->page_directory, 0x600000000000ULL);
+            if (!hal_map_page_in_space((uint64_t)child->page_directory, PEB_VIRT_ADDR,
+                                       child->peb_phys_page, 0x5) ||
+                !hal_map_page_in_space((uint64_t)child->page_directory, 0x600000000000ULL,
+                                       child->shm_table_phys_page, 0x5)) {
+                shm_cleanup_process(child);
+                hal_destroy_address_space(child);
+                kernel_free(child);
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
+            if (copied_peb && copied_peb != child->peb_phys_page) pmm_free_block(copied_peb);
+            if (copied_table && copied_table != child->shm_table_phys_page) pmm_free_block(copied_table);
+            hal_flush_tlb();
 
             thread_t* child_thread = create_thread_core((uint64_t)child->page_directory, child, THREAD_BLOCKED);
+            if (!child_thread) {
+                hal_destroy_address_space(child);
+                kernel_free(child);
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
 			
 			child->main_thread = child_thread;
+            
+            // Copy the TCB: create_thread_core() does not initialize TLS or fs_base.
+            child_thread->fs_base = current_thread->fs_base;
+            child_thread->tcb_phys_page = current_thread->tcb_phys_page;
+            child_thread->tcb_page_offset = current_thread->tcb_page_offset;
             
             hal_prepare_fork_context(current_thread, child_thread);
             
@@ -441,6 +504,10 @@ void generic_syscall_handler(syscall_args_t* args) {
                 args->ret = SYS_RES_INVALID;
                 break;
             }
+            if (kargs.size == 0 || kargs.size > (uint64_t)0x40000000) {
+                args->ret = SYS_RES_INVALID;
+                break;
+            }
 			
 			int valid = 1;
             for (uint64_t i = 0; i < kargs.size; i += 4096) {
@@ -451,7 +518,11 @@ void generic_syscall_handler(syscall_args_t* args) {
                 break;
             }
 			
-			uint64_t free_bytes = (pmm_get_free_blocks() - 1024) * 4096;
+            if (pmm_get_free_blocks() < 1024) {
+                args->ret = SYS_RES_OOM;
+                break;
+            }
+            uint64_t free_bytes = (pmm_get_free_blocks() - 1024) * 4096;
 			
 			if (kargs.size > free_bytes) {
                 args->ret = SYS_RES_OOM;
@@ -466,18 +537,56 @@ void generic_syscall_handler(syscall_args_t* args) {
             kernel_memcpy(k_data, kargs.data, kargs.size);
             
             process_t* proc = current_thread->owner;
-            
-            hal_destroy_address_space(proc); 
+            uint64_t replacement_peb = pmm_alloc_block();
+            if (!replacement_peb) {
+                kernel_free(k_data);
+                args->ret = SYS_RES_KERNEL_ERR;
+                break;
+            }
+            void* old_peb_virt = temp_map(proc->peb_phys_page);
+            void* new_peb_virt = temp_map(replacement_peb);
+            kernel_memcpy(new_peb_virt, old_peb_virt, PAGE_SIZE);
+            temp_unmap(new_peb_virt);
+            temp_unmap(old_peb_virt);
+            proc->peb_phys_page = replacement_peb;
+
+            shm_cleanup_process(proc);
+            hal_destroy_address_space(proc);
+
+            proc->page_directory = hal_create_address_space();
+            if (!proc->page_directory) {
+                kill_thread(current_thread, -1);
+                schedule();
+                kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC address-space failure");
+            }
+            if (!hal_map_page_in_space((uint64_t)proc->page_directory, PEB_VIRT_ADDR,
+                                       proc->peb_phys_page, 0x5)) {
+                kill_thread(current_thread, -1);
+                schedule();
+                kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC PEB mapping failure");
+            }
+            proc->next_shm_vaddr = 0x600000000000ULL;
+            shm_table_process_init(proc);
+            if (!proc->shm_table_phys_page) {
+                kill_thread(current_thread, -1);
+                schedule();
+                kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC SHM table failure");
+            }
             
             elf_load_result_t elf;
             load_elf_raw_proc(proc, k_data, kargs.size, &elf);
-            
-            kernel_free(k_data); 
+
+            kernel_free(k_data);
+            if (elf.driver_info) {
+                kernel_free(elf.driver_info);
+                elf.driver_info = 0;
+            }
             
             if (elf.result != ELF_RESULT_OK) {
                 kill_thread(current_thread, -1);
-                args->ret = SYS_RES_KERNEL_ERR;
-                break;
+                schedule();
+                kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC ELF failure",
+                              elf.result, current_thread, proc);
             }
             
             uint64_t info_addr = 0;
@@ -492,10 +601,16 @@ void generic_syscall_handler(syscall_args_t* args) {
                 uint64_t phys_page = pmm_alloc_block();
                 if (phys_page == 0) {
                     kill_thread(current_thread, -1);
-                    args->ret = SYS_RES_KERNEL_ERR;
-                    break;
+                    schedule();
+                    kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC stack OOM");
                 }
-                hal_map_page_in_space((uint64_t)proc->page_directory, user_stack_virt - (i * 4096), phys_page, 0x7);
+                if (!hal_map_page_in_space((uint64_t)proc->page_directory,
+                                           user_stack_virt - i * PAGE_SIZE, phys_page, 0x7)) {
+                    pmm_free_block(phys_page);
+                    kill_thread(current_thread, -1);
+                    schedule();
+                    kunreach_safe(KGUARD_DETECT, "Killed thread resumed after SYS_EXEC stack mapping failure");
+                }
                 void* ptr = temp_map(phys_page);
                 kernel_memset(ptr, 0, 4096);
                 temp_unmap(ptr);

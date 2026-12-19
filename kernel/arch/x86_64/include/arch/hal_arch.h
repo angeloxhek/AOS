@@ -2,7 +2,6 @@
 #define HAL_ARCH_H
 
 #include <stdint.h>
-#include <kernel/internal.h>
 
 #define ATA_CMD_READ_PIO_EXT    0x24
 #define ATA_CMD_WRITE_PIO_EXT   0x34

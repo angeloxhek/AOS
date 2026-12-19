@@ -1,3 +1,4 @@
+#include <kernel/aosldr.h>
 #include <arch/hal_arch.h>
 
 extern void syscall_entry(void);
@@ -51,7 +52,14 @@ uint64_t hal_get_kernel_tls_base(void) {
 }
 
 void hal_prepare_fork_context(thread_t* parent, thread_t* child) {
+    if (!parent->stack_base || !child->stack_base) return;
     kernel_memcpy((void*)child->stack_base, (void*)parent->stack_base, 16384); // KERNEL_STACK_SIZE
+
+    // Keep the parent RSP in its kernel stack before translating it to the child.
+    if (parent->rsp < parent->stack_base ||
+        parent->rsp >= parent->stack_base + 16384) {
+        return;
+    }
     
     uint64_t stack_diff = child->stack_base - parent->stack_base;
     child->rsp = parent->rsp + stack_diff;

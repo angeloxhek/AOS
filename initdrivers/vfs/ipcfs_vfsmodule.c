@@ -4,8 +4,9 @@
 #include <string.h>
 
 #include <aos/types.h>
-#include <aos/ipc.h>
 #include <aos/syscalls.h>
+#include <aos/ipc.h>
+#include <aos/shm.h>
 #include <aos/vfs.h>
 
 #include <vfs/disk_interface.h>
@@ -55,6 +56,20 @@ static ipcfs_instance_node_t* get_inst_node(ipcfs_instance_t* inst) {
 
 #define valid_inst(inst) (get_inst_node(inst) != NULL)
 
+static void close_remote_fd(ipcfs_instance_t* inst, fs_file_handle_t fd) {
+    message_t req, resp;
+    memset(&req, 0, sizeof(message_t));
+    req.type = MSG_TYPE_VFS;
+    req.subtype = MSG_SUBTYPE_QUERY;
+    req.param1 = VFS_CMD_CLOSE;
+    req.param2 = (uint64_t)fd;
+    int64_t tx_id = ipc_send(inst->context.driver_pid, &req);
+    if (tx_id >= 0) {
+        ipc_recv_ex(inst->context.driver_pid, MSG_TYPE_VFS, MSG_SUBTYPE_RESPONSE,
+                    (uint64_t)tx_id, MSG_FLAG_NONE, &resp);
+    }
+}
+
 static int remove_inst(ipcfs_instance_t* inst) {
 	if (!inst) return 0;
 	ipcfs_instance_node_t* curr = inst_head;
@@ -88,7 +103,9 @@ fs_instance_t ipcfs_mount(block_dev_t* dev, fs_context_t context) {
     void* shm_data;
     uint64_t shm_id = shm_alloc(sizeof(block_dev_t), &shm_data);
     if (!shm_id) {
-        free(inst);
+        // inst уже вставлен в inst_head: снимаем его, иначе узел
+        // останется в списке с освобождённой памятью.
+        remove_inst(inst);
         return 0;
     }
     
@@ -104,7 +121,7 @@ fs_instance_t ipcfs_mount(block_dev_t* dev, fs_context_t context) {
     
     int64_t tx_id = ipc_send(inst->context.driver_pid, &req);
     if (tx_id < 0) {
-        free(inst);
+        remove_inst(inst);
         shm_free(shm_id);
         return 0;
     }
@@ -117,7 +134,7 @@ fs_instance_t ipcfs_mount(block_dev_t* dev, fs_context_t context) {
         return (fs_instance_t)inst;
     }
     
-    free(inst);
+    remove_inst(inst);
     return 0;
 }
 
@@ -157,7 +174,10 @@ fs_file_handle_t ipcfs_open(fs_instance_t fs, const char* path, uint32_t flags) 
     
     if (resp.param1 == VFS_ERR_OK) {
         ipcfs_file_t* file = malloc(sizeof(ipcfs_file_t));
-        if (!file) return 0;
+        if (!file) {
+            close_remote_fd(inst, (fs_file_handle_t)resp.param2);
+            return 0;
+        }
         file->remote_fd = (fs_file_handle_t)resp.param2;
         return (fs_file_handle_t)file;
     }
@@ -186,7 +206,10 @@ fs_file_handle_t ipcfs_openat(fs_instance_t fs, fs_file_handle_t dir_handle, con
     
     if (resp.param1 == VFS_ERR_OK) {
         ipcfs_file_t* file = malloc(sizeof(ipcfs_file_t));
-        if (!file) return 0;
+        if (!file) {
+            close_remote_fd(inst, (fs_file_handle_t)resp.param2);
+            return 0;
+        }
         file->remote_fd = (fs_file_handle_t)resp.param2;
         return (fs_file_handle_t)file;
     }
@@ -274,18 +297,7 @@ void ipcfs_close(fs_instance_t fs, fs_file_handle_t file) {
     ipcfs_file_t* f = (ipcfs_file_t*)file;
     if (!f) return;
     
-    message_t req, resp;
-    memset(&req, 0, sizeof(message_t));
-    req.type = MSG_TYPE_VFS;
-    req.subtype = MSG_SUBTYPE_QUERY;
-    req.param1 = VFS_CMD_CLOSE;
-    req.param2 = (uint64_t)f->remote_fd;
-    
-    int64_t tx_id = ipc_send(inst->context.driver_pid, &req);
-    if (tx_id >= 0) {
-        ipc_recv_ex(inst->context.driver_pid, MSG_TYPE_VFS, MSG_SUBTYPE_RESPONSE, (uint64_t)tx_id, MSG_FLAG_NONE, &resp);
-    }
-    
+    close_remote_fd(inst, f->remote_fd);
     free(f);
 }
 

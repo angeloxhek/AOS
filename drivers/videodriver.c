@@ -4,11 +4,12 @@
 #include <stdio.h>
 
 #include <aos/types.h>
+#include <aos/syscalls.h>
 #include <aos/driver.h>
 #include <aos/ipc.h>
-#include <aos/syscalls.h>
-#include <aos/videodriver.h>
+#include <aos/shm.h>
 #include <aos/sysinfo.h>
+#include <aos/videodriver.h>
 
 #define VBE_DISPI_IOPORT_INDEX 0x01CE
 #define VBE_DISPI_IOPORT_DATA  0x01CF
@@ -36,8 +37,10 @@ uint32_t make_color(uint8_t r, uint8_t g, uint8_t b) {
 
 void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color) {
     if (x >= vinfo.width || y >= vinfo.height) return;
-    if (x + w > vinfo.width) w = vinfo.width - x;
-    if (y + h > vinfo.height) h = vinfo.height - y;
+    // Считаем в uint64_t: x + w при больших x переполняет uint32_t и
+    // проверка становится бессмысленной.
+    if ((uint64_t)x + w > vinfo.width) w = vinfo.width - x;
+    if ((uint64_t)y + h > vinfo.height) h = vinfo.height - y;
 
     uint8_t bytes_per_pixel = vinfo.bpp / 8;
 
@@ -64,8 +67,8 @@ void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color) {
 void blit_buffer(uint32_t x, uint32_t y, uint32_t w, uint32_t h, void* buffer) {
     if (!buffer || x >= vinfo.width || y >= vinfo.height) return;
     
-    if (x + w > vinfo.width) w = vinfo.width - x;
-    if (y + h > vinfo.height) h = vinfo.height - y;
+    if ((uint64_t)x + w > vinfo.width) w = vinfo.width - x;
+    if ((uint64_t)y + h > vinfo.height) h = vinfo.height - y;
 
     uint8_t bytes_per_pixel = vinfo.bpp / 8;
     uint8_t* src = (uint8_t*)buffer;
@@ -148,7 +151,10 @@ void handle_video_request(message_t* in) {
             uint64_t shm_id = *(uint64_t*)(in->data);
             
             video_rect_t* rects = (video_rect_t*)shm_map(shm_id);
-            if (!rects) {
+            aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
+            if (!rects || rect_count > UINT64_MAX / sizeof(video_rect_t) || !shm_desc ||
+                !shm_desc->active || rect_count * sizeof(video_rect_t) > shm_desc->size) {
+                if (rects) shm_free(shm_id);
                 out.param1 = -1;
                 break;
             }
@@ -165,8 +171,8 @@ void handle_video_request(message_t* in) {
                 for (uint64_t i = 0; i < rect_count; i++) {
                     uint32_t x = rects[i].x, y = rects[i].y, w = rects[i].w, h = rects[i].h;
                     if (x >= vinfo.width || y >= vinfo.height) continue;
-                    if (x + w > vinfo.width) w = vinfo.width - x;
-                    if (y + h > vinfo.height) h = vinfo.height - y;
+                    if ((uint64_t)x + w > vinfo.width) w = vinfo.width - x;
+                    if ((uint64_t)y + h > vinfo.height) h = vinfo.height - y;
 
                     for (uint32_t cy = 0; cy < h; cy++) {
                         uint64_t offset = ((y + cy) * vinfo.pitch) + (x * bytes_per_pixel);
@@ -181,8 +187,8 @@ void handle_video_request(message_t* in) {
                 for (uint64_t i = 0; i < rect_count; i++) {
                     uint32_t x = rects[i].x, y = rects[i].y, w = rects[i].w, h = rects[i].h;
                     if (x >= vinfo.width || y >= vinfo.height) continue;
-                    if (x + w > vinfo.width) w = vinfo.width - x;
-                    if (y + h > vinfo.height) h = vinfo.height - y;
+                    if ((uint64_t)x + w > vinfo.width) w = vinfo.width - x;
+                    if ((uint64_t)y + h > vinfo.height) h = vinfo.height - y;
 
                     for (uint32_t cy = 0; cy < h; cy++) {
                         uint64_t offset = ((y + cy) * vinfo.pitch) + (x * bytes_per_pixel);
@@ -194,8 +200,8 @@ void handle_video_request(message_t* in) {
                 for (uint64_t i = 0; i < rect_count; i++) {
                     uint32_t x = rects[i].x, y = rects[i].y, w = rects[i].w, h = rects[i].h;
                     if (x >= vinfo.width || y >= vinfo.height) continue;
-                    if (x + w > vinfo.width) w = vinfo.width - x;
-                    if (y + h > vinfo.height) h = vinfo.height - y;
+                    if ((uint64_t)x + w > vinfo.width) w = vinfo.width - x;
+                    if ((uint64_t)y + h > vinfo.height) h = vinfo.height - y;
 
                     for (uint32_t cy = 0; cy < h; cy++) {
                         uint64_t offset = ((y + cy) * vinfo.pitch) + (x * bytes_per_pixel);

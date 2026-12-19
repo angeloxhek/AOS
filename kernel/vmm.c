@@ -1,13 +1,13 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
 spinlock_t temp_lock = 0;
 uint64_t temp_bitmap[TEMP_PAGES_COUNT / 64] = {0};
 
-// -------------------------
-//           VMM
-// -------------------------
+// VMM
 
 void* temp_map(uint64_t phys_addr) {
+    kassert(KGUARD_DETECT, "Unaligned physical address in temp_map",
+            (phys_addr & (PAGE_SIZE - 1)) != 0, phys_addr);
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&temp_lock);
 
@@ -24,9 +24,7 @@ void* temp_map(uint64_t phys_addr) {
     spinlock_release(&temp_lock);
     hal_irq_restore(irq);
 
-    if (bit == -1) {
-        kernel_error(0x5, 0x2, 0, 0, 0);
-    }
+    kassert(MEMORY_ERROR, "Out of temporary mapping slots", bit == -1, phys_addr, TEMP_PAGES_COUNT);
 
     uint64_t virt_addr = TEMP_PAGE_VIRT + (bit * 4096ULL);
 
@@ -37,20 +35,20 @@ void* temp_map(uint64_t phys_addr) {
 
 void temp_unmap(void* virt_ptr) {
     uint64_t virt_addr = (uint64_t)virt_ptr;
+    kassert(KGUARD_DETECT, "Invalid temporary mapping release",
+            !virt_ptr || virt_addr < TEMP_PAGE_VIRT ||
+            virt_addr >= TEMP_PAGE_VIRT + (TEMP_PAGES_COUNT * PAGE_SIZE) ||
+            ((virt_addr - TEMP_PAGE_VIRT) & (PAGE_SIZE - 1)) != 0,
+            virt_ptr, TEMP_PAGE_VIRT, TEMP_PAGES_COUNT);
 
-    if (virt_addr < TEMP_PAGE_VIRT || virt_addr >= TEMP_PAGE_VIRT + (TEMP_PAGES_COUNT * 4096ULL)) {
-        return; 
-    }
-
-    int bit = (virt_addr - TEMP_PAGE_VIRT) / 4096ULL;
-
-    hal_unmap_page(virt_addr);
-
+    int bit = (virt_addr - TEMP_PAGE_VIRT) / PAGE_SIZE;
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&temp_lock);
-    
-    temp_bitmap[bit / 64] &= ~(1ULL << (bit % 64));
-    
+    uint64_t mask = 1ULL << (bit % 64);
+    kassert(KGUARD_DETECT, "Temporary mapping slot released twice",
+            !(temp_bitmap[bit / 64] & mask), virt_ptr, bit);
+    hal_unmap_page(virt_addr);
+    temp_bitmap[bit / 64] &= ~mask;
     spinlock_release(&temp_lock);
     hal_irq_restore(irq);
 }
@@ -60,9 +58,21 @@ void process_map_memory(process_t* proc, uint64_t virt, uint64_t size) {
 
     hal_set_current_address_space((uint64_t)proc->page_directory);
 
-    for (uint64_t i = 0; i < size; i += 4096) {
+    uint64_t mapped_pages = 0;
+    for (uint64_t i = 0; i < size; i += PAGE_SIZE) {
         uint64_t phys = pmm_alloc_block();
+        if (!phys) {
+            for (uint64_t j = 0; j < mapped_pages; j++) {
+                uint64_t page_virt = virt + j * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys((uint64_t)proc->page_directory, page_virt);
+                hal_unmap_page(page_virt);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
+            hal_set_current_address_space(old_space);
+            return;
+        }
         hal_map_page(virt + i, phys, 0x7);
+        mapped_pages++;
     }
 
     hal_set_current_address_space(old_space);

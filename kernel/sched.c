@@ -1,12 +1,10 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
 #define CLDIFF_H_NOFORCEINLINE
 #define CLDIFF_H_NOAVX
 #include <cldiff.h>
 
-// -------------------------
-//        Scheduler
-// -------------------------
+// Scheduler
 
 void init_scheduler() {
 #define _(x) x+=(x*x|5)
@@ -37,6 +35,7 @@ void init_scheduler() {
     
     kthread->state = 1;
     kthread->owner = &kernel_process;
+    kernel_process.active_threads = 1;
     kthread->next = kthread;
     kthread->tid = thread_count;
     thread_count++;
@@ -64,6 +63,7 @@ thread_t* create_thread_core(uint64_t root_phys, process_t* owner, thread_state_
     t->tid = thread_count;
     thread_count++;
     t->owner = owner;
+    if (owner) owner->active_threads++;
 	t->priority = THREAD_PRIO_NORMAL;
     
     if (ready_queue == 0) {
@@ -76,7 +76,31 @@ thread_t* create_thread_core(uint64_t root_phys, process_t* owner, thread_state_
     return t;
 }
 
+static void discard_unstarted_thread(thread_t* t) {
+    uint64_t irq = hal_irq_save();
+    if (ready_queue == t && t->next == t) {
+        ready_queue = 0;
+    } else if (ready_queue) {
+        thread_t* prev = ready_queue;
+        while (prev->next != t && prev->next != ready_queue) prev = prev->next;
+        if (prev->next == t) {
+            prev->next = t->next;
+            if (ready_queue == t) ready_queue = t->next;
+        }
+    }
+    kassert(KGUARD_DETECT, "Discarding thread with invalid owner count",
+            !t->owner || t->owner->active_threads == 0,
+            t, t->owner, t->owner ? t->owner->active_threads : 0);
+    t->owner->active_threads--;
+    if (t->stack_base && t->stack_base != (uint64_t)kernel_stack) {
+        kernel_free((void*)t->stack_base);
+    }
+    kernel_free(t);
+    hal_irq_restore(irq);
+}
+
 thread_t* create_user_thread(uint64_t entry_point, uint64_t user_stack, uint64_t cr3_phys, process_t* proc, thread_state_t state, uint64_t arg1, uint64_t arg2) {
+    if (!proc || !proc->page_directory || proc->tls_mem_size > UINT64_MAX - 0x30 - (PAGE_SIZE - 1)) return 0;
     uint64_t irq = hal_irq_save();
     thread_t* t = create_thread_core(cr3_phys, proc, state);
 	
@@ -91,9 +115,33 @@ thread_t* create_user_thread(uint64_t entry_point, uint64_t user_stack, uint64_t
     uint64_t alloc_pages = (total_tls_size + 4096 - 1) / 4096;
     uint64_t tls_virt = HAL_USER_TLS_BASE;
 
-    for (uint64_t i = 0; i < alloc_pages * 4096; i += 4096) {
+    uint64_t mapped_tls_pages = 0;
+    for (; mapped_tls_pages < alloc_pages; mapped_tls_pages++) {
         uint64_t phys = pmm_alloc_block();
-        hal_map_page_in_space(cr3_phys, tls_virt + i, phys, 0x7); // PRESENT | WRITE | USER
+        if (!phys) {
+            for (uint64_t j = 0; j < mapped_tls_pages; j++) {
+                uint64_t virt = tls_virt + j * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys(cr3_phys, virt);
+                hal_map_page_in_space(cr3_phys, virt, 0, 0);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
+            discard_unstarted_thread(t);
+            hal_irq_restore(irq);
+            return 0;
+        }
+        if (!hal_map_page_in_space(cr3_phys, tls_virt + mapped_tls_pages * PAGE_SIZE,
+                                   phys, 0x7)) {
+            pmm_free_block(phys);
+            for (uint64_t j = 0; j < mapped_tls_pages; j++) {
+                uint64_t virt = tls_virt + j * PAGE_SIZE;
+                uint64_t allocated_phys = hal_get_phys(cr3_phys, virt);
+                hal_map_page_in_space(cr3_phys, virt, 0, 0);
+                if (allocated_phys) pmm_free_block(allocated_phys);
+            }
+            discard_unstarted_thread(t);
+            hal_irq_restore(irq);
+            return 0;
+        }
     }
 
     uint64_t old_space = hal_get_current_address_space();
@@ -147,6 +195,9 @@ thread_t* create_kernel_thread(void (*entry)(void), thread_state_t state) {
 }
 
 void schedule() {
+    kassert(KGUARD_DETECT, "Scheduler core state is incomplete",
+            !current_thread || !ready_queue || !idle_thread_ptr,
+            current_thread, ready_queue, idle_thread_ptr);
 	uint64_t irq = hal_irq_save();
     if (ready_queue) {
         thread_t* t = ready_queue;
@@ -192,6 +243,9 @@ void schedule() {
     if (!next) {
         next = idle_thread_ptr;
     }
+    kassert(KGUARD_DETECT, "Scheduler selected a thread outside the ready set",
+            !next || !next->owner || !next->next,
+            next, next ? next->owner : 0, next ? next->next : 0);
 
     if (next == prev) {
 		hal_irq_restore(irq);
@@ -210,9 +264,17 @@ void schedule() {
 }
 
 int kill_thread(thread_t* target, int exit_code) {
+    if (!target) return SYS_RES_INVALID;
     if (target->tid == 1) return SYS_RES_NO_PERM;
+    if (target->state == THREAD_ZOMBIE) return SYS_RES_INVALID;
     uint64_t irq = hal_irq_save();
-    
+
+    kassert(KGUARD_DETECT, "Thread/process lifecycle counters are inconsistent",
+            !target->owner || target->owner->active_threads == 0,
+            target, target->owner, target->owner ? target->owner->active_threads : 0);
+    target->owner->active_threads--;
+    target->owner->zombie_threads++;
+    if (target->owner->main_thread == target) target->owner->main_thread = 0;
     target->state = THREAD_ZOMBIE;
     target->exit_code = exit_code;
 

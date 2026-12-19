@@ -184,14 +184,14 @@ void fat32_read_sectors(fat32_instance_t* inst, uint64_t lba, uint64_t count, vo
         if (inst->cache) {
             uint32_t idx = current_lba & FAT32_CACHE_MASK;
             if (inst->cache->entries[idx].lba == current_lba) {
-                memcpy(buf_ptr + (i * 512), inst->cache->entries[idx].data, 512);
+                memcpy(buf_ptr + (i * inst->bytes_per_sector), inst->cache->entries[idx].data, inst->bytes_per_sector);
                 is_cached = 1;
             }
         }
 
         if (is_cached) {
             if (pending_count > 0) {
-                block_read(inst->dev, lba + pending_start_idx, pending_count, buf_ptr + (pending_start_idx * 512));
+                block_read(inst->dev, lba + pending_start_idx, pending_count, buf_ptr + (pending_start_idx * inst->bytes_per_sector));
                 pending_count = 0;
             }
         } else {
@@ -203,7 +203,7 @@ void fat32_read_sectors(fat32_instance_t* inst, uint64_t lba, uint64_t count, vo
     }
 
     if (pending_count > 0) {
-        block_read(inst->dev, lba + pending_start_idx, pending_count, buf_ptr + (pending_start_idx * 512));
+        block_read(inst->dev, lba + pending_start_idx, pending_count, buf_ptr + (pending_start_idx * inst->bytes_per_sector));
     }
 }
 
@@ -224,7 +224,7 @@ void fat32_write_sectors(fat32_instance_t* inst, uint64_t lba, uint64_t count, c
         
         uint32_t idx = current_lba & FAT32_CACHE_MASK;
         if (inst->cache->entries[idx].lba == current_lba) {
-            memcpy(inst->cache->entries[idx].data, buf_ptr + (i * 512), 512);
+            memcpy(inst->cache->entries[idx].data, buf_ptr + (i * inst->bytes_per_sector), inst->bytes_per_sector);
         }
     }
 }
@@ -294,12 +294,16 @@ uint32_t allocate_cluster(fat32_instance_t* inst) {
             
             uint32_t cluster_size = inst->sectors_per_cluster * inst->bytes_per_sector;
             uint8_t* zero_buf = malloc(cluster_size);
-            if (zero_buf) {
-                memset(zero_buf, 0, cluster_size);
-                uint64_t lba = cluster_to_lba(inst, cluster_to_check);
-                fat32_write_sectors(inst, lba, inst->sectors_per_cluster, zero_buf);
-                free(zero_buf);
+            if (!zero_buf) {
+                set_next_cluster(inst, cluster_to_check, 0);
+                inst->next_free_cluster_hint = cluster_to_check;
+                fat32_update_fsinfo(inst);
+                return 0;
             }
+            memset(zero_buf, 0, cluster_size);
+            uint64_t lba = cluster_to_lba(inst, cluster_to_check);
+            fat32_write_sectors(inst, lba, inst->sectors_per_cluster, zero_buf);
+            free(zero_buf);
             return cluster_to_check;
         }
 

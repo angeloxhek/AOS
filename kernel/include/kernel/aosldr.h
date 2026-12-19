@@ -71,12 +71,15 @@ typedef struct process_t {
 	uint64_t          heap_limit;
 	uint64_t          next_shm_vaddr;
 	uint64_t          peb_phys_page;
+    uint64_t          shm_table_phys_page;
 	auth_id_t         user;
     struct process_t* next;
 	msg_node_t*       msg_queue_head;
     msg_node_t*       msg_queue_tail;
 	thread_t* main_thread;
 	uint64_t          ipc_queue_limit;
+    uint64_t          active_threads;
+    uint64_t          zombie_threads;
 } process_t;
 
 typedef struct thread_t {
@@ -121,6 +124,7 @@ typedef struct shm_allow_node {
 typedef struct shm_map_node {
     apid_t pid;
     uint64_t vaddr;
+    uint32_t table_index;
     struct shm_map_node* next;
 } shm_map_node_t;
 
@@ -131,6 +135,8 @@ typedef struct shm_object {
     uint64_t* phys_pages;
     uint64_t  page_count;
     uint64_t  size;
+    uint32_t owner_table_index;
+    uint32_t owner_dead;
     shm_allow_node_t* allow_list;
     shm_map_node_t*   map_list;
     struct shm_object* next;
@@ -154,18 +160,20 @@ typedef struct malloc_header {
 #define BOOT_INFO_INVALID       0x8
 	
 
-// -------------------------
-//     Print Functions
-// -------------------------
+// Print Functions
 
 void kclear();
 void kprint(const char* str);
 void kprint_error(const char* str);
+extern const uint8_t fontvgasys[256][16];
+extern int cursor_x;
+extern int cursor_y;
+extern uint32_t bg_color;
+extern boot_video_t* video;
+extern boot_disk_t* disk;
 
 
-// ------------------------
-//      uint to text
-// ------------------------
+// uint to text
 
 void uint8_to_hex(uint32_t value, char* out_buffer);
 void uint32_to_hex(uint32_t value, char* out_buffer);
@@ -174,9 +182,7 @@ void uint64_to_dec(uint64_t value, char* out_buffer);
 uint64_t octal_to_int(const char* str);
 
 
-// --------------------------
-//        Data Utils
-// --------------------------
+// Data Utils
 
 void* kernel_memset(void* ptr, int value, size_t num);
 void* kernel_memcpy(void* dest, const void* src, size_t n);
@@ -184,9 +190,7 @@ int kernel_strcmp(const char* s1, const char* s2);
 size_t kernel_strlcpy(char* dest, const char* src, size_t size);
 
 
-// --------------------------
-//            PMM
-// --------------------------
+// PMM
 
 void mmap_set(uint64_t bit);
 void mmap_unset(uint64_t bit);
@@ -198,40 +202,37 @@ void pmm_free_block(uint64_t p_addr);
 void pmm_init_region(uint64_t base, uint64_t size);
 void pmm_deinit_region(uint64_t base, uint64_t size);
 uint64_t pmm_get_free_blocks(void);
+extern uint64_t* bitmap;
+extern uint64_t max_blocks;
+extern uint64_t used_blocks;
+extern uint64_t bitmap_size;
+extern spinlock_t pmm_lock;
 
 
-// -------------------------
-//           GDT
-// -------------------------
+// GDT
 
 int is_valid_user_pointer(const void* ptr);
 int copy_string_from_user(const char* user_src, char* kernel_dest, int max_len);
 void generic_syscall_handler(syscall_args_t* regs);
 
 
-// -------------------------
-//           Heap
-// -------------------------
+// Heap
 
 int expand_heap(uint64_t size);
+extern spinlock_t heap_lock;
 void* kernel_malloc(uint64_t size);
 void kernel_free(void* ptr);
 
 
-// -------------------------
-//         Process
-// -------------------------
+// Process
 
 void* temp_map(uint64_t phys_addr);
 void temp_unmap(void* virt_ptr);
 process_t* create_process(const char* name);
 void process_map_memory(process_t* proc, uint64_t virt, uint64_t size);
-int copy_string_from_user(const char* user_src, char* kernel_dest, int max_len);
 
 
-// -------------------------
-//        Scheduler
-// -------------------------
+// Scheduler
 
 void init_scheduler();
 thread_t* create_thread_core(uint64_t cr3, process_t* owner, thread_state_t state);
@@ -243,21 +244,25 @@ process_t* get_process_by_id(apid_t pid);
 uint64_t get_thread_list(apid_t target_pid, atid_t* user_buffer, uint64_t* max_elements);
 uint64_t get_proc_list(apid_t* user_buffer, uint64_t* max_elements);
 void schedule(void);
+extern thread_t* current_thread;
+extern thread_t* ready_queue;
+extern atid_t thread_count;
+extern process_t kernel_process;
+extern uint8_t kernel_stack[KERNEL_STACK_SIZE];
+extern thread_t* zombies_list;
+extern thread_t* idle_thread_ptr;
 
 
-// -------------------------
-//      Driver Registry
-// -------------------------
+// Driver Registry
 
 int64_t register_driver(driver_type_t type, const char* user_name, uint32_t perms, uint16_t* allowed_ports, process_t* process);
 apid_t get_driver_pid(driver_type_t type);
 driver_info_t* get_driver_by_pid(apid_t pid);
 apid_t get_driver_pid_by_name(const char* name);
+extern driver_info_t* drivers_list_head;
 
 
-// -------------------------
-//           ELF
-// -------------------------
+// ELF
 
 void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, elf_load_result_t* result);
 void load_elf_raw(char* name, uint8_t* raw_data, uint64_t file_size, elf_load_result_t* result);
@@ -267,53 +272,49 @@ startup_info_t* prepare_child_startup_info(process_t* proc, startup_info_t* user
 startup_info_t* prepare_child_startup_info_kernel(process_t* proc, startup_info_t* k_info);
 
 
-// -------------------------
-//          InitRD
-// -------------------------
+// InitRD
 
 uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size);
 
 
-// -------------------------
-//         Spinlock
-// -------------------------
+// Spinlock
 
 void spinlock_acquire(spinlock_t* lock);
 void spinlock_release(spinlock_t* lock);
 
 
-// -------------------------
-//          Timers
-// -------------------------
+// Timers
 
 void sleep(uint64_t ms);
 void get_time_info(time_info_t* out);
+extern volatile uint64_t ticks;
+extern uint64_t boot_time;
 
 
-// -------------------------
-//    Hardware Callbacks
-// -------------------------
+// Hardware Callbacks
 
 void kernel_on_timer_tick(void);
 void kernel_on_input_irq(int irq_number);
 __attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uint64_t instruction_pointer, uint64_t err_code, uint64_t fault_addr);
 
 
-// -------------------------
-//           IPC
-// -------------------------
+// IPC
 
 int64_t ipc_forward(apid_t dest_pid, message_t* user_msg);
 int64_t ipc_requeue(message_t* user_msg);
 int64_t ipc_send(apid_t dest_pid, message_t* msg);
 int64_t ipc_try_receive(message_t* out_msg);
 int64_t ipc_receive(message_t* out_msg);
+void ipc_cleanup_process(process_t* proc);
 
-// -------------------------
-//       Shared Memory
-// -------------------------
+// Shared Memory
 
 void shm_init();
+extern uint64_t shm_dead_page_phys;
+extern shm_object_t* shm_global_list;
+extern uint64_t next_shm_id;
+void shm_table_process_init(process_t* proc);
+void shm_table_process_destroy(process_t* proc);
 shm_object_t* shm_find_by_id(uint64_t id);
 void shm_add(shm_object_t* obj);
 void shm_remove(shm_object_t* obj);
@@ -321,22 +322,20 @@ uint64_t shm_alloc(uint64_t size_bytes, uint64_t* out_vaddr);
 int shm_allow(uint64_t shm_id, apid_t target_pid);
 uint64_t shm_map(uint64_t shm_id);
 int shm_free(uint64_t shm_id);
-uint64_t shm_get_size(uint64_t shm_id);
+void shm_cleanup_process(process_t* proc);
 
 
-// -------------------------
-//           COM
-// -------------------------
+// COM
 
 void serial_init();
 int serial_is_transmit_empty();
 void serial_putchar(char a);
 void serial_print(const char* str);
+extern spinlock_t kprint_lock;
+extern const char* const kernel_messages[KERNEL_MESSAGES_COUNT];
 
 
-// -------------------------
-//          Debug
-// -------------------------
+// Debug
 
 __attribute__((noreturn)) void kernel_error_ex(uintptr_t code, const char* msg, uintptr_t arg1, uintptr_t arg2, uintptr_t arg3, uintptr_t arg4);
 #define kernel_error(code, a1, a2, a3, a4) kernel_error_ex((uintptr_t)(code), 0, (uintptr_t)(a1), (uintptr_t)(a2), (uintptr_t)(a3), (uintptr_t)(a4))
@@ -366,6 +365,10 @@ __attribute__((noreturn)) void kernel_error_ex(uintptr_t code, const char* msg, 
              _kguard_once; \
              _kguard_once = 0)
 
+extern st_flags_t state;
+extern uint64_t kprng_p, kprng_g, kprng_w, kprng_x;
+extern spinlock_t kprng_lock;
+
 __attribute__((noreturn, used)) void __stack_chk_fail(void);
 #ifdef DEBUG_MODE
 __attribute__((used)) void debug_print_thread(thread_t* th);
@@ -376,9 +379,7 @@ __attribute__((used)) void debug_dump_process_memory(process_t* proc, uint64_t s
 #endif
 
 
-// ------------------------
-//      MAIN THREADS
-// ------------------------
+// MAIN THREADS
 void kernel_main(boot_info_t* boot_info);
 __attribute__((noreturn)) void idle_thread();
 

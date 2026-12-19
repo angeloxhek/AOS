@@ -49,10 +49,9 @@ entry:
 	out 0xA1, al
 	out 0x21, al
 	
-	mov ax, 0x1000
+	xor ax, ax
     mov ss, ax
     mov sp, 0xFFFE
-	xor ax, ax
     mov ds, ax
 	mov es, ax
 	
@@ -221,6 +220,7 @@ get_memory_map:
 	
 init_vbe:
     pusha
+    push fs
     mov ax, 0
     mov es, ax
     
@@ -233,7 +233,8 @@ init_vbe:
     jne .vbe_fail
 
     mov ax, [di + 14] ; Offset
-    mov fs, [di + 16] ; Segment
+    mov bx, [di + 16] ; Segment
+    mov fs, bx
     mov si, ax
 
 .find_mode_loop:
@@ -303,10 +304,12 @@ init_vbe:
     mov cx, 6
     rep movsb
 
+    pop fs
     popa
     ret
 
 .vbe_fail:
+    pop fs
     popa
     ret
 

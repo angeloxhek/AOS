@@ -62,6 +62,14 @@ static int gpt_parse(block_dev_t* raw_disk, const part_boot_desc_t* boot_desc, p
         return 0;
     }
 
+    // header_size задаёт длину структуры, по которой считается CRC;
+    // значение больше сектора или меньше самого заголовка означает
+    // повреждённую таблицу.
+    if (hdr->header_size < 92 || hdr->header_size > sec_size) {
+        free(header_sec);
+        return 0;
+    }
+
     uint32_t saved_crc = hdr->header_crc32;
     hdr->header_crc32 = 0;
     uint32_t calc_crc = gpt_crc32(header_sec, hdr->header_size);
