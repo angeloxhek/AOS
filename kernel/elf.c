@@ -378,7 +378,11 @@ int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg
     user_rsp = (user_rsp & ~0xFULL) - 8;
     
     startup_info_t* info_addr = 0;
-	thread_state_t initial_state = THREAD_READY; 
+	thread_state_t initial_state = THREAD_READY;
+    // A driver needs its registry entry before its first instruction: the
+    // context switch consults that entry to install its I/O permissions.
+    // Keep its main thread blocked until register_driver() has completed.
+    int defer_driver_start = res->is_driver && res->driver_info;
     if (info != NULL) {
         // info->state читается до проверки указателя — не разыменовывать
         // произвольный пользовательский адрес ядра.
@@ -390,6 +394,7 @@ int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg
             info_addr = prepare_child_startup_info_kernel(res->proc, info);
         }
     }
+    if (defer_driver_start) initial_state = THREAD_BLOCKED;
 
     thread_t* main_thread = create_user_thread(res->entry_point, user_rsp,
                                                (uint64_t)res->proc->page_directory,
@@ -413,8 +418,14 @@ int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg
         }
         const char* drv_name = res->driver_info->name;
         if (drv_name[0] == '\0') drv_name = 0;
-        register_driver(res->driver_info->type, drv_name,
-                        res->driver_info->requested_perms, temp_ports, res->proc);
+        int64_t registration_result = register_driver(
+            res->driver_info->type, drv_name,
+            res->driver_info->requested_perms, temp_ports, res->proc);
+        if (registration_result == 0 && defer_driver_start) {
+            uint64_t irq = hal_irq_save();
+            main_thread->state = THREAD_READY;
+            hal_irq_restore(irq);
+        }
     }
     if (res->driver_info) {
         kernel_free(res->driver_info);
