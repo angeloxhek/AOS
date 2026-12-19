@@ -58,8 +58,12 @@ dkms.conf
 build/
 temp/
 debug/
+.tools/
+artifacts/
 *.bin
 *.vhd
+*.img
+*.raw
 *.ip
 *.log
 *.bat
