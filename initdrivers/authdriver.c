@@ -889,13 +889,13 @@ void handle_message(message_t* in) {
 			
 			uint64_t shm_id = *(uint64_t*)(in->data);
 			
-			if (shm_get_info(shm_id)->size < sizeof(auth_members_t)) {
+			auth_members_t* buf = (auth_members_t*)shm_map(shm_id);
+            aos_shm_desc_t* info = shm_get_info(shm_id);
+            if (!buf || !info || !info->active || info->size < sizeof(auth_members_t)) {
+                if (buf) shm_free(shm_id);
                 out->param1 = AUTH_ERR_UNKNOWN;
                 break;
             }
-
-			auth_members_t* buf = (auth_members_t*)shm_map(shm_id);
-			if (!buf) { out->param1 = AUTH_ERR_UNKNOWN; break; }
 
 			memset(buf, 0, sizeof(auth_members_t));
 			int res = get_group_members(group, chunk_idx, buf);
@@ -906,15 +906,16 @@ void handle_message(message_t* in) {
 		}
 		case AUTH_CMD_SAVE: {
 			AOS_HANDLE_SUBTYPE_CHECK(MSG_SUBTYPE_QUERY);
-			uint8_t* buf = (uint8_t*)shm_map(*(uint64_t*)(in->data));
-			uint64_t len = shm_get_info(*(uint64_t*)(in->data))->size;
-			if (!buf || !len) {
-				shm_free(*(uint64_t*)(in->data));
+            uint64_t shm_id = *(uint64_t*)(in->data);
+			uint8_t* buf = (uint8_t*)shm_map(shm_id);
+            aos_shm_desc_t* info = shm_get_info(shm_id);
+			if (!buf || !info || !info->active || info->size == 0) {
+                if (buf) shm_free(shm_id);
 				out->param1 = AUTH_ERR_UNKNOWN;
 				break;
 			}
-			int res = authbase_save(buf, len);
-			shm_free(*(uint64_t*)(in->data));
+			int res = authbase_save(buf, info->size);
+			shm_free(shm_id);
 			out->param1 = res ? AUTH_ERR_UNKNOWN : AUTH_ERR_OK;
 			break;
 		}
@@ -926,18 +927,18 @@ void handle_message(message_t* in) {
 				break;
 			}
 			
-			uint8_t* buf = (uint8_t*)shm_map(*(uint64_t*)(in->data));
-			uint64_t len = shm_get_info(*(uint64_t*)(in->data))->size;
-            
-			if (!buf || !len) {
-				if (*(uint64_t*)(in->data)) shm_free(*(uint64_t*)(in->data));
+            uint64_t shm_id = *(uint64_t*)(in->data);
+			uint8_t* buf = (uint8_t*)shm_map(shm_id);
+            aos_shm_desc_t* info = shm_get_info(shm_id);
+            if (!buf || !info || !info->active || info->size == 0) {
+                if (buf) shm_free(shm_id);
 				out->param1 = AUTH_ERR_UNKNOWN;
 				break;
 			}
             
-			int res = authbase_load(buf, len);
+			int res = authbase_load(buf, info->size);
             
-			shm_free(*(uint64_t*)(in->data));
+			shm_free(shm_id);
 			out->param1 = res ? AUTH_ERR_UNKNOWN : AUTH_ERR_OK;
 			break;
 		}

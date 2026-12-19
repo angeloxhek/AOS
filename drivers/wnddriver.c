@@ -531,6 +531,7 @@ int driver_main(void* reserved1, void* reserved2) {
                     aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
                     if (!buf || !shm_desc || !shm_desc->active ||
                         shm_desc->size < sizeof(agfx_ui_theme_t)) {
+                        if (buf) shm_free(shm_id);
                         message_t resp;
                         memset(&resp, 0, sizeof(message_t));
                         resp.type = MSG_TYPE_WND;

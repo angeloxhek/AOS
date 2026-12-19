@@ -154,6 +154,7 @@ void handle_video_request(message_t* in) {
             aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
             if (!rects || rect_count > UINT64_MAX / sizeof(video_rect_t) || !shm_desc ||
                 !shm_desc->active || rect_count * sizeof(video_rect_t) > shm_desc->size) {
+                if (rects) shm_free(shm_id);
                 out.param1 = -1;
                 break;
             }

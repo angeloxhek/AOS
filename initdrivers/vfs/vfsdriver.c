@@ -1036,18 +1036,21 @@ void handle_vfs_request(message_t* in) {
             if (f->type == VFS_TYPE_DIR) { out.param1 = VFS_ERR_ISDIR; break; }
 			if (!(f->flags & VFS_FREAD)) { out.param1 = VFS_ERR_PERM; break; }
 			
-			uint64_t actual_shm_size = shm_get_info(shm_id)->size;
-            if (actual_shm_size == 0) { out.param1 = VFS_ERR_UNKNOWN; break; }
-            if (size > actual_shm_size) size = actual_shm_size;
-
             void* buf = shm_map(shm_id);
-            if (!buf) { out.param1 = VFS_ERR_UNKNOWN; break; }
+            aos_shm_desc_t* info = shm_get_info(shm_id);
+            if (!buf || !info || !info->active || info->size == 0) {
+                if (buf) shm_free(shm_id);
+                out.param1 = VFS_ERR_UNKNOWN;
+                break;
+            }
+            if (size > info->size) size = info->size;
             
             memset(buf, 0, size);
             int bytes = -1;
 
             if (f->type == VFS_TYPE_MOUNT_POINT) {
 				if (vfs_check_lock(f->mount_node, f->inode_id, in->sender_pid, 0) == VFS_ERR_BUSY) {
+                    shm_free(shm_id);
 					out.param1 = VFS_ERR_BUSY;
 					break;
 				}
@@ -1082,17 +1085,20 @@ void handle_vfs_request(message_t* in) {
             if (f->type == VFS_TYPE_DIR) { out.param1 = VFS_ERR_ISDIR; break; }
 			if (!(f->flags & VFS_FWRITE)) { out.param1 = VFS_ERR_PERM; break; }
 			
-			uint64_t actual_shm_size = shm_get_info(shm_id)->size;
-            if (actual_shm_size == 0) { out.param1 = VFS_ERR_UNKNOWN; break; }
-            if (size > actual_shm_size) size = actual_shm_size;
-
             void* buf = shm_map(shm_id);
-            if (!buf) { out.param1 = VFS_ERR_UNKNOWN; break; }
+            aos_shm_desc_t* info = shm_get_info(shm_id);
+            if (!buf || !info || !info->active || info->size == 0) {
+                if (buf) shm_free(shm_id);
+                out.param1 = VFS_ERR_UNKNOWN;
+                break;
+            }
+            if (size > info->size) size = info->size;
 
             int bytes = -1;
 
             if (f->type == VFS_TYPE_MOUNT_POINT) {
 				if (vfs_check_lock(f->mount_node, f->inode_id, in->sender_pid, 1) == VFS_ERR_BUSY) {
+                    shm_free(shm_id);
 					out.param1 = VFS_ERR_BUSY;
 					break;
 				}
@@ -1127,14 +1133,21 @@ void handle_vfs_request(message_t* in) {
             if (!f) { out.param1 = VFS_ERR_PERM; break; }
 			if (!(f->flags & VFS_FREAD)) { out.param1 = VFS_ERR_PERM; break; }
 			
-			uint64_t actual_shm_size = shm_get_info(shm_id)->size;
-            if (actual_shm_size < max_entries * sizeof(vfs_dirent_t)) {
-                max_entries = actual_shm_size / sizeof(vfs_dirent_t);
-            }
-            if (max_entries <= 0) { out.param1 = VFS_ERR_UNKNOWN; break; }
-
             vfs_dirent_t* dirent_array = (vfs_dirent_t*)shm_map(shm_id);
-            if (!dirent_array) { out.param1 = VFS_ERR_UNKNOWN; break; }
+            aos_shm_desc_t* info = shm_get_info(shm_id);
+            if (!dirent_array || !info || !info->active || info->size == 0) {
+                if (dirent_array) shm_free(shm_id);
+                out.param1 = VFS_ERR_UNKNOWN;
+                break;
+            }
+            if (info->size < (uint64_t)max_entries * sizeof(vfs_dirent_t)) {
+                max_entries = info->size / sizeof(vfs_dirent_t);
+            }
+            if (max_entries <= 0) {
+                shm_free(shm_id);
+                out.param1 = VFS_ERR_UNKNOWN;
+                break;
+            }
             
             memset(dirent_array, 0, sizeof(vfs_dirent_t) * max_entries);
             int entries_read = 0;
@@ -1174,6 +1187,7 @@ void handle_vfs_request(message_t* in) {
                     
                     fs_dirent_t* fs_array = malloc(sizeof(fs_dirent_t) * max_entries);
                     if (!fs_array) {
+                        shm_free(shm_id);
                         out.param1 = VFS_ERR_UNKNOWN;
                         break;
                     }
@@ -1359,12 +1373,13 @@ void handle_vfs_request(message_t* in) {
 			if (!f) { out.param1 = VFS_ERR_PERM; break; }
 			if (!(f->flags & VFS_FREAD)) { out.param1 = VFS_ERR_PERM; break; }
 			
-			if (shm_get_info(shm_id)->size < sizeof(vfs_stat_info_t)) {
+            vfs_stat_info_t* user_stat = (vfs_stat_info_t*)shm_map(shm_id);
+            aos_shm_desc_t* info = shm_get_info(shm_id);
+            if (!user_stat || !info || !info->active || info->size < sizeof(vfs_stat_info_t)) {
+                if (user_stat) shm_free(shm_id);
                 out.param1 = VFS_ERR_UNKNOWN;
                 break;
             }
-
-			vfs_stat_info_t* user_stat = (vfs_stat_info_t*)shm_map(shm_id);
 			
 			fs_stat_t native_stat;
 			if (f->type == VFS_TYPE_MOUNT_POINT && f->mounted_file.driver->stat) {
@@ -1534,6 +1549,7 @@ void handle_vfs_request(message_t* in) {
             aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
             if (!buf || count > UINT64_MAX / 512 || !shm_desc || !shm_desc->active ||
                 count * 512 > shm_desc->size) {
+                if (buf) shm_free(shm_id);
                 out.param1 = VFS_ERR_UNKNOWN;
                 break;
             }
@@ -1562,6 +1578,7 @@ void handle_vfs_request(message_t* in) {
             aos_shm_desc_t* shm_desc = shm_get_info(shm_id);
             if (!buf || count > UINT64_MAX / 512 || !shm_desc || !shm_desc->active ||
                 count * 512 > shm_desc->size) {
+                if (buf) shm_free(shm_id);
                 out.param1 = VFS_ERR_UNKNOWN;
                 break;
             }
