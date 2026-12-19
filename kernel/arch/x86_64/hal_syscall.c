@@ -1,3 +1,4 @@
+#include <kernel/aosldr.h>
 #include <arch/hal_arch.h>
 
 extern void syscall_entry(void);
@@ -54,9 +55,7 @@ void hal_prepare_fork_context(thread_t* parent, thread_t* child) {
     if (!parent->stack_base || !child->stack_base) return;
     kernel_memcpy((void*)child->stack_base, (void*)parent->stack_base, 16384); // KERNEL_STACK_SIZE
 
-    // rsp родителя должен указывать внутри его kernel-стека: иначе
-    // сдвиг на разницу базов вынесет rsp ребёнка за границы копируемого
-    // буфера, и запись child_regs->rax пойдёт мимо стека.
+    // Keep the parent RSP in its kernel stack before translating it to the child.
     if (parent->rsp < parent->stack_base ||
         parent->rsp >= parent->stack_base + 16384) {
         return;

@@ -1,3 +1,4 @@
+#include <kernel/aosldr.h>
 #include <arch/hal_arch.h>
 
 #define GET_PHYS_ADDR(entry) ((entry) & 0x000FFFFFFFFFF000)
@@ -177,8 +178,7 @@ uint64_t hal_get_pmm_bitmap_addr(void) {
     return KERNEL_BASE + 0x800000;
 }
 
-// hal_vm_init() maps the first GiB with 2 MiB entries; the bitmap is
-// placed at physical 8 MiB in that linear mapping.
+// The initial 1 GiB mapping places the PMM bitmap at physical 8 MiB.
 #define PMM_MAX_PHYS_ADDRESS (1ULL << 30)
 
 uint64_t hal_get_pmm_address_limit(boot_info_t* boot_info) {

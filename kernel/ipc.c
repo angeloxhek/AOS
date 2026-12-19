@@ -1,8 +1,6 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
-// -------------------------
-//           IPC
-// -------------------------
+// IPC
 
 int64_t ipc_forward(apid_t dest_pid, message_t* user_msg) {
 	if (!user_msg) return SYS_RES_INVALID;

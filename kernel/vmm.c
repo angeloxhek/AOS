@@ -1,11 +1,9 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
 spinlock_t temp_lock = 0;
 uint64_t temp_bitmap[TEMP_PAGES_COUNT / 64] = {0};
 
-// -------------------------
-//           VMM
-// -------------------------
+// VMM
 
 void* temp_map(uint64_t phys_addr) {
     kassert(KGUARD_DETECT, "Unaligned physical address in temp_map",

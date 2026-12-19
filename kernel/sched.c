@@ -1,12 +1,10 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
 #define CLDIFF_H_NOFORCEINLINE
 #define CLDIFF_H_NOAVX
 #include <cldiff.h>
 
-// -------------------------
-//        Scheduler
-// -------------------------
+// Scheduler
 
 void init_scheduler() {
 #define _(x) x+=(x*x|5)

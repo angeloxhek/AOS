@@ -1,8 +1,6 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
-// -------------------------
-//       Shared Memory
-// -------------------------
+// Shared Memory
 
 uint64_t shm_dead_page_phys;
 _Static_assert(sizeof(aos_shm_desc_t) == 32, "SHM descriptor ABI must remain 32 bytes");
@@ -281,6 +279,7 @@ void shm_cleanup_process(process_t* proc) {
                         kernel_free(mn);
                         continue;
                     }
+                    // Replace aliases before freeing owner frames to prevent stale access to reused memory.
                     for (uint64_t i = 0; i < obj->page_count; i++) {
                         kassert(KGUARD_DETECT, "SHM dead-page backing frame is invalid",
                                 !shm_dead_page_phys, obj->id, i);

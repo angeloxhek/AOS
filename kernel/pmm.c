@@ -1,8 +1,6 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
-// --------------------------
-//            PMM
-// --------------------------
+// PMM
 
 void mmap_set(uint64_t bit) {
     kassert(KGUARD_DETECT, "PMM bitmap set outside initialized range",
@@ -68,9 +66,7 @@ void pmm_free_block(uint64_t p_addr) {
     uint64_t irq = hal_irq_save();
     spinlock_acquire(&pmm_lock);
     uint64_t frame = p_addr / BLOCK_SIZE;
-    // Защита от двойного освобождения и от случайных адресов: сброс
-    // бита уже не занятого кадра даёт «освобождённую» память, которая
-    // всё ещё используется, а декремент used_blocks портит учёт.
+    // Reject duplicate or invalid frees to preserve the frame bitmap and counters.
     if (frame >= max_blocks || !mmap_test(frame)) {
         spinlock_release(&pmm_lock);
         hal_irq_restore(irq);

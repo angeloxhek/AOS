@@ -29,20 +29,26 @@ WORK="$ROOT_DIR/.tools/work/image"
 mkdir -p "$WORK"
 cat > "$WORK/hal_mbr.asm" <<'ASM'
 BITS 16
-ORG 0x7C00
+ORG 0x0600
 start:
     cli
     xor ax, ax
     mov ds, ax
     mov es, ax
+    mov si, 0x7C00
+    mov di, 0x0600
+    mov cx, 256
+    cld
+    rep movsw
+    jmp 0x0000:relocated
+relocated:
     mov ss, ax
     mov sp, 0x7C00
     sti
-    mov [0x0600], dl
-    mov eax, [0x7C00 + 440]
-    mov [0x0618], eax
-    mov [0x61B8], eax
-    mov si, 0x7DBE
+    mov [drive_num], dl
+    mov eax, [0x0600 + 440]
+    mov [disk_signature], eax
+    mov si, 0x07BE
     mov cx, 4
 .find_active:
     cmp byte [si], 0x80
@@ -60,18 +66,20 @@ start:
     mov word [dap_offset], 0x7C00
     mov word [dap_segment], 0
     mov si, dap
-    mov dl, [0x0600]
+    mov dl, [drive_num]
     mov ah, 0x42
     int 0x13
     jc .halt
     mov eax, [0x7C1C]
-    mov edi, [0x0618]
-    mov dl, [0x0600]
+    mov edi, [disk_signature]
+    mov dl, [drive_num]
     jmp 0x0000:0x7C00
 .halt:
     cli
     hlt
     jmp .halt
+drive_num: db 0
+disk_signature: dd 0
 dap:
     db 0x10, 0
 dap_count: dw 0

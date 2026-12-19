@@ -1,3 +1,4 @@
+#include <kernel/aosldr.h>
 #include <arch/hal_arch.h>
 
 extern void switch_to_task(thread_t* prev, thread_t* next);
@@ -9,15 +10,7 @@ extern kernel_tcb_t kernel_tcb;
 
 extern uint8_t default_fpu_state[512]; 
 
-// Сегменты GDT для x86_64
-// В Long Mode сегментация почти отключена, но селекторы важны для CPL (Rings).
-// Типичная раскладка для поддержки syscall/sysret:
-// 0x00 - Null
-// 0x08 - Kernel Code
-// 0x10 - Kernel Data
-// 0x18 - User Data (или User Code 32-bit compat)
-// 0x20 - User Data
-// 0x28 - User Code 64-bit
+// GDT selectors define the privilege levels used by syscall/sysret.
 #define GDT_KERNEL_CODE 0x08
 #define GDT_KERNEL_DATA 0x10
 #define GDT_USER_DATA   0x1B

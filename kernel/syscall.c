@@ -1,8 +1,6 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
-// -------------------------
-//        Syscall
-// -------------------------
+// Syscall
 
 int copy_string_from_user(const char* user_src, char* kernel_dest, int max_len) {
     if (!kernel_dest || max_len <= 0) return 0;
@@ -449,8 +447,7 @@ void generic_syscall_handler(syscall_args_t* args) {
             }
 
             hal_copy_address_space(parent->page_directory, child->page_directory);
-            // Copying the parent's user pages also copied its PEB/table backing.
-            // Rebind these per-process metadata pages to the child's allocations.
+            // Rebind inherited PEB/table mappings to the child-owned pages.
             uint64_t copied_peb = hal_get_phys((uint64_t)child->page_directory, PEB_VIRT_ADDR);
             uint64_t copied_table = hal_get_phys((uint64_t)child->page_directory, 0x600000000000ULL);
             if (!hal_map_page_in_space((uint64_t)child->page_directory, PEB_VIRT_ADDR,
@@ -477,9 +474,7 @@ void generic_syscall_handler(syscall_args_t* args) {
 			
 			child->main_thread = child_thread;
             
-            // create_thread_core() не создаёт TLS/TCB: у ребёнка нет
-            // fs_base, хотя page tables унаследованы и TLS-страница
-            // процесса у него есть. Копируем дескриптор TCB.
+            // Copy the TCB: create_thread_core() does not initialize TLS or fs_base.
             child_thread->fs_base = current_thread->fs_base;
             child_thread->tcb_phys_page = current_thread->tcb_phys_page;
             child_thread->tcb_page_offset = current_thread->tcb_page_offset;

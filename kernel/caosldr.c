@@ -1,9 +1,8 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 #include <kernel/fonts.h>
 
 extern uint32_t boot_ver;
 
-const uint8_t (*font)[256][16];
 
 int cursor_x = 0;
 int cursor_y = 0;
@@ -62,9 +61,7 @@ uint64_t kprng_x = 0;
 spinlock_t kprng_lock = 0;
 
 
-// --------------------------
-//       Time Utils
-// --------------------------
+// Time Utils
 
 uint8_t bcd_to_bin(uint8_t bcd) {
     return (bcd & 0x0F) + ((bcd >> 4) * 10);
@@ -99,9 +96,7 @@ uint64_t rtc_to_unix(uint8_t sec, uint8_t min, uint8_t hour,
 }
 
 
-// --------------------------
-//        Data Utils
-// --------------------------
+// Data Utils
 
 void* kernel_memset(void* ptr, int value, size_t n) {
 	if (unlikely(n == 0)) return ptr;
@@ -291,9 +286,7 @@ size_t kernel_strlcpy(char* dest, const char* src, size_t size) {
     return src_len;
 }
 
-// -------------------------
-//    Hardware Callbacks
-// -------------------------
+// Hardware Callbacks
 
 void kernel_on_timer_tick(void) {
     ticks++;
@@ -357,9 +350,7 @@ __attribute__((noreturn)) void kernel_handle_user_exception(uint64_t int_no, uin
 }
 
 
-// -------------------------
-//           Heap
-// -------------------------
+// Heap
 
 int expand_heap(uint64_t size) {
     if (size > UINT64_MAX - sizeof(malloc_header_t) - (PAGE_SIZE - 1)) return 0;
@@ -490,9 +481,7 @@ void kernel_free(void* ptr) {
 }
 
 
-// -------------------------
-//         Process
-// -------------------------
+// Process
 
 process_t* create_process(const char* name) {
 	static apid_t next_pid = 1;
@@ -555,9 +544,7 @@ process_t* create_process(const char* name) {
 }
 
 
-// -------------------------
-//      Driver Registry
-// -------------------------
+// Driver Registry
 
 int64_t register_driver(driver_type_t type, const char* user_name, uint32_t perms, uint16_t* allowed_ports, process_t* process) {
     char name_buf[DRIVER_NAME_MAX];
@@ -638,9 +625,7 @@ apid_t get_driver_pid_by_name(const char* name) {
 }
 
 
-// -------------------------
-//          InitRD
-// -------------------------
+// InitRD
 
 uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size) {
     uint8_t* ptr = (uint8_t*)initrd;
@@ -669,9 +654,7 @@ uint8_t* load_file_initrd(void* initrd, const char* name, uint64_t* out_size) {
 }
 
 
-// -------------------------
-//         Spinlock
-// -------------------------
+// Spinlock
 
 void spinlock_acquire(spinlock_t* lock) {
 	kassert(KGUARD_DETECT, "spinlock_acquire with null lock", !lock, lock);
@@ -686,9 +669,7 @@ void spinlock_release(spinlock_t* lock) {
 }
 
 
-// ------------------------
-//         Other
-// ------------------------
+// Other
 
 void reset_state() {
 	kernel_memset(&state, 0, sizeof(st_flags_t));
@@ -696,9 +677,7 @@ void reset_state() {
 }
 
 
-// ------------------------
-//      MAIN THREADS
-// ------------------------
+// MAIN THREADS
 
 void kernel_main(boot_info_t* boot_info) {
     reset_state();
@@ -708,12 +687,11 @@ void kernel_main(boot_info_t* boot_info) {
         hal_halt();
         unreach();
     }
-    if (unlikely(!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT) || !boot_info->video.framebuffer_addr || !boot_info->video.framebuffer_addr_virt /*needed?*/)) {
+    if (unlikely(!(boot_info->flags & BOOT_FLAG_VIDEO_PRESENT) || !boot_info->video.framebuffer_addr || !boot_info->video.framebuffer_addr_virt)) {
         hal_debug_print_early("AOSLDR: VIDEO IS NOT SUPPORTED!");
         hal_halt();
 		unreach();
     }
-    font = &fontvgasys;
     video = &boot_info->video;
 	disk = &boot_info->disk;
     kclear();
@@ -745,8 +723,7 @@ void kernel_main(boot_info_t* boot_info) {
     kprint(" MB\n");
 
     hal_vm_init();
-    // PMM bitmap indices are physical frame numbers, so its span must use
-    // the highest physical address, not the sum of usable RAM regions.
+    // Bitmap size follows the highest physical address, not summed usable RAM.
     init_pmm(hal_get_pmm_address_limit(boot_info), hal_get_pmm_bitmap_addr());
     hal_pmm_init_regions(boot_info);
     shm_init();

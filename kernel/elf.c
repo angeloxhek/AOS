@@ -1,8 +1,6 @@
-#include <kernel/internal.h>
+#include <kernel/aosldr.h>
 
-// -------------------------
-//           ELF
-// -------------------------
+// ELF
 
 void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, elf_load_result_t* result) {
     kassert(KGUARD_DETECT, "ELF loader missing kernel-owned process/result",
@@ -152,36 +150,6 @@ void load_elf_raw_proc(process_t* proc, uint8_t* raw_data, uint64_t file_size, e
         }
     }
 	
-    char* strtab = 0;
-    Elf64_Sym* symtab = 0;
-    uint64_t sym_count = 0;
-
-    for (int i = 0; i < hdr->e_shnum; i++) {
-        if (shdr[i].sh_type == SHT_STRTAB && i != hdr->e_shstrndx) {
-             strtab = (char*)(raw_data + shdr[i].sh_offset);
-        }
-    }
-
-    for (int i = 0; i < hdr->e_shnum; i++) {
-        if (shdr[i].sh_type == SHT_SYMTAB) {
-            symtab = (Elf64_Sym*)(raw_data + shdr[i].sh_offset);
-            sym_count = shdr[i].sh_size / sizeof(Elf64_Sym);
-
-            if (shdr[i].sh_link != 0) {
-                strtab = (char*)(raw_data + shdr[shdr[i].sh_link].sh_offset);
-            }
-            break;
-        }
-    }
-
-    if (symtab && strtab) {
-        for (uint64_t i = 0; i < sym_count; i++) {
-            uint8_t bind = symtab[i].st_info >> 4;
-            if (bind == 1 && symtab[i].st_name != 0 && symtab[i].st_value != 0) {
-                // register_symbol((char*)(strtab + symtab[i].st_name), symtab[i].st_value);
-            }
-        }
-    }
 
     result->result = ELF_RESULT_OK;
 }
@@ -198,8 +166,7 @@ void load_elf_raw(char* name, uint8_t* raw_data, uint64_t file_size, elf_load_re
             kernel_free(result->driver_info);
             result->driver_info = 0;
         }
-        // При ошибке разбора ELF процесс уже выделен (PML4, PEB и SHM table), но не
-        // будет запущен — освобождаем его ресурсы.
+        // Release process resources when ELF loading fails.
         shm_cleanup_process(proc);
         hal_destroy_address_space(proc);
         kernel_free(proc);
@@ -209,8 +176,7 @@ void load_elf_raw(char* name, uint8_t* raw_data, uint64_t file_size, elf_load_re
 int startup_info_args_copy(startup_info_t* k_info, startup_info_t* child_info, void* kvirt, uint64_t child_virt_addr) {
     child_info->type = k_info->type;
     if (k_info->type == STARTUP_MAIN) {
-        // argv/envp указывают в пользовательский адрес, поэтому их число
-        // ограничено размером страницы, куда копируются строки.
+        // Bound argv/envp copying to the destination page.
         if (k_info->data.main.argc > 256 || k_info->data.main.envc > 256) {
             return -1;
         }
@@ -297,9 +263,7 @@ startup_info_t* prepare_child_startup_info(process_t* proc, startup_info_t* user
     startup_info_t* child_info = (startup_info_t*)kvirt;
     
     if (startup_info_args_copy(k_info, child_info, kvirt, child_virt_addr)) {
-        // Страница ещё отображена в адресном пространстве процесса:
-        // сначала снимаем PTE, иначе освобождённый кадр останется в таблице
-        // и при следующем выделении даст UAF.
+        // Unmap before freeing the frame to avoid a stale PTE and use-after-free.
         hal_map_page_in_space((uint64_t)proc->page_directory, child_virt_addr, 0, 0);
         pmm_free_block(phys);
         child_virt_addr = 0;
@@ -379,13 +343,10 @@ int start_elf_process(elf_load_result_t* res, startup_info_t* info, uint64_t arg
     
     startup_info_t* info_addr = 0;
 	thread_state_t initial_state = THREAD_READY;
-    // A driver needs its registry entry before its first instruction: the
-    // context switch consults that entry to install its I/O permissions.
-    // Keep its main thread blocked until register_driver() has completed.
+    // Register drivers before unblocking them; context switches install their I/O permissions.
     int defer_driver_start = res->is_driver && res->driver_info;
     if (info != NULL) {
-        // info->state читается до проверки указателя — не разыменовывать
-        // произвольный пользовательский адрес ядра.
+        // Validate the user pointer before reading its state.
         if (hal_is_valid_user_pointer(info) &&
             hal_is_valid_user_pointer((char*)info + sizeof(startup_info_t) - 1)) {
             initial_state = info->state;
